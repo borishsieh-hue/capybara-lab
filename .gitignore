@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+# experiment outputs (commit selected results deliberately, not by accident)
+runs/
+results/
+*.db
+.env

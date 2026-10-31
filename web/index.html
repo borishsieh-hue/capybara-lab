@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Capybara Lab</title>
+<style>
+/* Layout: one column of panels; the hot spring header holds the two agents. */
+:root {
+  --bg: #f4f6f3; --panel: #ffffff; --ink: #1f2a24; --muted: #5d6b63; --line: #d7ddd8;
+  --coder: #2f7d6d; --tester: #c0563a; --accent: #3c6fb0; --good: #2e8b57; --warn: #c48a12; --bad: #b8433a;
+  --water: #bfe3e6; --water-deep: #8fcfd5; --fur: #a7774d; --fur-dark: #7b5534;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121714; --panel: #1b221e; --ink: #e5ece7; --muted: #9aa8a0; --line: #2f3a34;
+    --coder: #5fbfaa; --tester: #e48466; --accent: #7aa7e0; --good: #5cc48a; --warn: #e0b04a; --bad: #e07a70;
+    --water: #24474c; --water-deep: #2f5d63; --fur: #b98a5f; --fur-dark: #8a6340; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--sans); }
+main { max-width: 1100px; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-left)) 48px; display: grid; gap: 16px; }
+h1 { font-size: 22px; margin: 0; letter-spacing: .01em; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.muted { color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; border: 1px solid currentColor; }
+.ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+code, pre { font-family: var(--mono); font-size: 12px; }
+pre { background: color-mix(in srgb, var(--ink) 5%, transparent); padding: 10px; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; }
+button, select, input[type=file] { font: inherit; color: inherit; }
+button, select { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.spring svg { width: 100%; height: auto; display: block; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.drop { border: 2px dashed var(--line); border-radius: 10px; padding: 24px; text-align: center; }
+.drop.over { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <h1>Capybara Lab</h1>
+      <div class="muted" id="subtitle">Load a run exported with <code>capylab export RUN_DIR</code></div>
+    </div>
+    <label class="row"><input type="file" id="file" accept=".json,application/json"></label>
+  </div>
+
+  <section class="panel spring" id="spring" aria-label="The two agents"></section>
+
+  <section class="panel drop" id="drop">Drop a <code>lab.json</code> file here, or use the file picker above.</section>
+
+  <div id="content" hidden>
+    <section class="tiles" id="tiles"></section>
+    <div class="grid2" style="margin-top:16px">
+      <section class="panel"><h2>Training generations</h2><div class="legend" id="genLegend"></div><div id="genChart"></div></section>
+      <section class="panel"><h2>Held-out evaluation</h2><div class="legend" id="hoLegend"></div><div id="hoChart"></div></section>
+    </div>
+    <div class="grid2" style="margin-top:16px">
+      <section class="panel"><h2>Weakness map (Coder first-attempt pass rate)</h2><div class="scroll" id="wmap"></div></section>
+      <section class="panel"><h2>Cross-play</h2><div class="muted" style="font-size:12px">Rows: Coder generation. Columns: Tester generation.</div><div class="scroll" id="cross"></div></section>
+    </div>
+    <section class="panel" style="margin-top:16px">
+      <div class="row" style="justify-content:space-between"><h2>Shared memory</h2>
+        <select id="lessonFilter" aria-label="Filter lessons"><option value="">all</option><option>approved</option><option>pending</option><option>rejected</option><option>revoked</option></select></div>
+      <div class="scroll" id="lessons"></div>
+    </section>
+    <section class="panel" style="margin-top:16px">
+      <div class="row" style="justify-content:space-between"><h2>Tasks</h2>
+        <select id="genFilter" aria-label="Filter by generation"></select></div>
+      <div class="scroll" id="tasks"></div>
+      <div id="taskDetail"></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+let DATA = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = (x) => (x == null || Number.isNaN(x)) ? "-" : Math.round(x * 100) + "%";
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function capybara(x, y, color, label, accessory) {
+  // an original, simple capybara: body, head, ear, eye, nose; sits in the water line
+  const acc = accessory === "glasses"
+    ? `<g stroke="var(--ink)" stroke-width="2" fill="none"><circle cx="${x+52}" cy="${y-22}" r="7"/><circle cx="${x+68}" cy="${y-22}" r="7"/><path d="M${x+59} ${y-22}h2"/></g>`
+    : accessory === "hat"
+    ? `<path d="M${x+40} ${y-36} l20 -30 l18 30 z" fill="var(--tester)"/><circle cx="${x+60}" cy="${y-66}" r="4" fill="var(--warn)"/>`
+    : "";
+  return `<g>
+    <ellipse cx="${x}" cy="${y}" rx="58" ry="34" fill="var(--fur)"/>
+    <ellipse cx="${x+50}" cy="${y-18}" rx="32" ry="24" fill="var(--fur)"/>
+    <ellipse cx="${x+76}" cy="${y-12}" rx="12" ry="10" fill="var(--fur-dark)"/>
+    <ellipse cx="${x+36}" cy="${y-38}" rx="7" ry="6" fill="var(--fur-dark)"/>
+    <circle cx="${x+56}" cy="${y-22}" r="3" fill="var(--ink)"/>
+    ${acc}
+    <rect x="${x-50}" y="${y+40}" width="100" height="22" rx="11" fill="${color}"/>
+    <text x="${x}" y="${y+55}" text-anchor="middle" font-size="12" fill="var(--panel)" font-weight="600">${esc(label)}</text>
+  </g>`;
+}
+
+function drawSpring() {
+  const gens = DATA ? DATA.generations.filter(g => g.status === "complete").length : 0;
+  const g = DATA ? DATA.generations : [];
+  const first = g.length ? g[0].coder_first_pass_rate : 0, last = g.length ? g[g.length-1].coder_first_pass_rate : 0;
+  const coderAcc = gens >= 3 ? "glasses" : "";
+  const testerAcc = gens >= 3 ? "hat" : "";
+  const lessons = DATA ? DATA.lessons.filter(l => l.status === "approved").length : 0;
+  $("spring").innerHTML = `<svg viewBox="0 0 760 220" role="img" aria-label="Coder and Tester capybaras in the hot spring, generation ${gens}">
+    <rect x="0" y="120" width="760" height="100" rx="14" fill="var(--water)"/>
+    <path d="M0 150 Q 95 135 190 150 T 380 150 T 570 150 T 760 150 V220 H0z" fill="var(--water-deep)"/>
+    ${capybara(220, 132, "var(--coder)", "Coder", coderAcc)}
+    ${capybara(520, 132, "var(--tester)", "Tester", testerAcc)}
+    <text x="24" y="34" font-size="15" font-weight="600" fill="var(--ink)">Generation ${gens}</text>
+    <text x="24" y="56" font-size="12" fill="var(--muted)">${lessons} approved lesson(s) in shared memory</text>
+    <text x="736" y="34" text-anchor="end" font-size="12" fill="var(--muted)">first-attempt pass rate ${pct(first)} → ${pct(last)}</text>
+    <text x="736" y="56" text-anchor="end" font-size="12" fill="var(--muted)">training signal only, see held-out panel</text>
+  </svg>`;
+}
+
+function lineChart(el, series, { ymax = 1, xs, yfmt = pct, height = 220 }) {
+  const W = 520, H = height, L = 40, R = 12, T = 12, B = 28;
+  if (!xs.length) { el.innerHTML = '<p class="muted">No data.</p>'; return; }
+  const xmin = Math.min(...xs), xmax = Math.max(...xs) || 1;
+  const X = (v) => L + (xmax === xmin ? (W-L-R)/2 : (v - xmin) / (xmax - xmin) * (W - L - R));
+  const Y = (v) => T + (1 - v / ymax) * (H - T - B);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" style="width:100%;height:auto">`;
+  for (let i = 0; i <= 4; i++) {
+    const v = ymax * i / 4;
+    svg += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end" font-size="10" fill="var(--muted)">${yfmt(v)}</text>`;
+  }
+  [...new Set(xs)].forEach(x => { svg += `<text x="${X(x)}" y="${H-8}" text-anchor="middle" font-size="10" fill="var(--muted)">${x}</text>`; });
+  for (const s of series) {
+    const pts = s.points.filter(p => p[1] != null && !Number.isNaN(p[1]));
+    if (!pts.length) continue;
+    svg += `<polyline fill="none" stroke="${s.color}" stroke-width="2" ${s.dash ? 'stroke-dasharray="5 4"' : ""} points="${pts.map(p => X(p[0]) + "," + Y(p[1])).join(" ")}"/>`;
+    pts.forEach(p => { svg += `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3" fill="${s.color}"><title>${esc(s.name)} gen ${p[0]}: ${yfmt(p[1])}</title></circle>`; });
+  }
+  el.innerHTML = svg + "</svg>";
+}
+
+function legend(el, series) {
+  el.innerHTML = series.map(s => `<span><span class="sw" style="background:${s.color}"></span>${esc(s.name)}</span>`).join("");
+}
+
+function render() {
+  $("drop").hidden = true; $("content").hidden = false;
+  $("subtitle").textContent = `${DATA.run} · condition ${DATA.condition} · ${DATA.mode} mode · retrieval: ${DATA.retrieval}`;
+  drawSpring();
+  const gens = DATA.generations;
+  const valid = DATA.tasks.filter(t => t.valid);
+  const approved = DATA.lessons.filter(l => l.status === "approved").length;
+  const ho = (DATA.heldout || []);
+  const hoCoder = (g) => { const r = ho.filter(x => x.role === "coder" && x.generation === g); return r.length ? r.reduce((a, b) => a + b.passed, 0) / r.length : null; };
+  const hoGens = [...new Set(ho.map(r => r.generation))].sort((a, b) => a - b);
+  $("tiles").innerHTML = [
+    ["Generations", gens.length],
+    ["Tasks (valid)", `${DATA.tasks.length} (${valid.length})`],
+    ["Approved lessons", approved],
+    ["Held-out pass@1", hoGens.length ? `${pct(hoCoder(hoGens[0]))} → ${pct(hoCoder(hoGens[hoGens.length-1]))}` : "not evaluated"],
+  ].map(([k, v]) => `<div class="panel tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+  const gs = [
+    { name: "Coder first-attempt pass rate", color: css("--coder"), points: gens.map(g => [g.generation, g.coder_first_pass_rate]) },
+    { name: "Coder final pass rate", color: css("--coder"), dash: true, points: gens.map(g => [g.generation, g.coder_final_pass_rate]) },
+    { name: "Mean difficulty / 10", color: css("--tester"), points: gens.map(g => [g.generation, g.mean_difficulty / 10]) },
+  ];
+  legend($("genLegend"), gs);
+  lineChart($("genChart"), gs, { xs: gens.map(g => g.generation) });
+
+  const hoSeries = [
+    { name: "Coder pass@1", color: css("--coder"), points: hoGens.map(g => [g, hoCoder(g)]) },
+    { name: "Tester kill rate", color: css("--tester"), points: hoGens.map(g => {
+      const r = ho.filter(x => x.role === "tester" && x.generation === g && x.kill_rate != null && !Number.isNaN(x.kill_rate));
+      return [g, r.length ? r.reduce((a, b) => a + b.kill_rate, 0) / r.length : null]; }) },
+  ];
+  legend($("hoLegend"), hoSeries);
+  lineChart($("hoChart"), hoSeries, { xs: hoGens });
+
+  const wm = DATA.weakness_map || [];
+  const wgens = [...new Set(wm.flatMap(r => Object.keys(r.rates)))].map(Number).sort((a, b) => a - b);
+  $("wmap").innerHTML = wm.length ? `<table><thead><tr><th>Skill</th>${wgens.map(g => `<th>gen ${g}</th>`).join("")}<th>Status</th></tr></thead><tbody>${
+    wm.map(r => `<tr><td>${esc(r.skill)}</td>${wgens.map(g => { const v = r.rates[String(g)];
+      return `<td style="background:${v == null ? "transparent" : `color-mix(in srgb, var(--good) ${Math.round(v*55)}%, color-mix(in srgb, var(--bad) ${Math.round((1-v)*35)}%, transparent))`}">${pct(v)}</td>`; }).join("")}
+      <td>${r.mastered ? '<span class="pill ok">mastered</span>' : '<span class="pill warn">open</span>'}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No results yet.</p>';
+
+  const cp = DATA.crossplay;
+  $("cross").innerHTML = cp ? `<table><thead><tr><th>Coder \\ Tester</th>${cp.generations.map(g => `<th>${g}</th>`).join("")}</tr></thead><tbody>${
+    cp.coder_rows_tester_cols.map((row, i) => `<tr><th>${cp.generations[i]}</th>${row.map(v => `<td style="background:${v == null ? "transparent" : `color-mix(in srgb, var(--accent) ${Math.round(v*50)}%, transparent)`}">${pct(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+    : '<p class="muted">Run <code>capylab eval</code> and <code>capylab crossplay</code>, then export again.</p>';
+
+  renderLessons();
+  const opts = ['<option value="">all generations</option>'].concat(gens.map(g => `<option value="${g.generation}">generation ${g.generation}</option>`));
+  $("genFilter").innerHTML = opts.join("");
+  renderTasks();
+}
+
+function renderLessons() {
+  const f = $("lessonFilter").value;
+  const rows = DATA.lessons.filter(l => !f || l.status === f);
+  const cls = { approved: "ok", pending: "warn", rejected: "bad", revoked: "bad" };
+  $("lessons").innerHTML = rows.length ? `<table><thead><tr><th>Id</th><th>Gen</th><th>Author</th><th>Skill</th><th>Lesson</th><th>Status</th></tr></thead><tbody>${
+    rows.map(l => `<tr><td><code>${esc(l.id)}</code></td><td>${l.generation}</td><td style="color:var(--${l.author === "coder" ? "coder" : l.author === "tester" ? "tester" : "muted"})">${esc(l.author)}</td><td>${esc(l.skill)}</td><td>${esc(l.text)}</td><td><span class="pill ${cls[l.status] || ""}">${esc(l.status)}</span></td></tr>`).join("")}</tbody></table>`
+    : '<p class="muted">No lessons.</p>';
+}
+
+function renderTasks() {
+  const g = $("genFilter").value;
+  const rows = DATA.tasks.filter(t => !g || String(t.generation) === g);
+  $("tasks").innerHTML = `<table><thead><tr><th>Task</th><th>Gen</th><th>Title</th><th>Difficulty</th><th>Skills</th><th>First pass</th><th>Repairs</th><th>Outcome</th><th>Tester score</th></tr></thead><tbody>${
+    rows.map(t => `<tr class="click" tabindex="0" data-id="${esc(t.id)}"><td><code>${esc(t.id)}</code></td><td>${t.generation}</td><td>${esc(t.spec ? t.spec.title : "(no task)")}</td><td>${t.difficulty ?? "-"}</td><td>${esc((t.skills || []).join(", "))}</td><td>${pct(t.first_pass_rate)}</td><td>${t.repairs}</td><td><span class="pill ${t.end_reason === "solved" ? "ok" : t.valid ? "warn" : "bad"}">${esc(t.end_reason)}</span></td><td>${t.tester_score}</td></tr>`).join("")}</tbody></table>`;
+  $("tasks").querySelectorAll("tr.click").forEach(tr => {
+    const open = () => showTask(tr.dataset.id);
+    tr.addEventListener("click", open);
+    tr.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
+  });
+}
+
+function showTask(id) {
+  const t = DATA.tasks.find(x => x.id === id);
+  const events = (DATA.trace || []).filter(e => e.task_id === id);
+  $("taskDetail").innerHTML = `<h2 style="margin-top:16px">${esc(id)}</h2>
+    <pre>${esc(JSON.stringify(t.spec, null, 2))}</pre>
+    <h2>Trace</h2><table><thead><tr><th>Node</th><th>Role</th><th>Details</th></tr></thead><tbody>${
+      events.map(e => { const { ts, run, generation, task_id, node, role, ...rest } = e;
+        return `<tr><td>${esc(node)}</td><td>${esc(role || "")}</td><td><code>${esc(JSON.stringify(rest))}</code></td></tr>`; }).join("")}</tbody></table>`;
+  $("taskDetail").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function load(text) {
+  try { DATA = JSON.parse(text); render(); }
+  catch (e) { $("drop").textContent = "Could not read that file: " + e.message; }
+}
+$("file").addEventListener("change", e => { const f = e.target.files[0]; if (f) f.text().then(load); });
+const drop = $("drop");
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) f.text().then(load); });
+$("lessonFilter").addEventListener("change", renderLessons);
+$("genFilter").addEventListener("change", renderTasks);
+drawSpring();
+// When served next to a lab.json (e.g. python -m http.server), load it automatically.
+fetch("lab.json").then(r => r.ok ? r.text() : Promise.reject()).then(load).catch(() => {});
+</script>
+</body>
+</html>

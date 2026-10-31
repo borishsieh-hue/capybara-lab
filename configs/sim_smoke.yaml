@@ -1,0 +1,14 @@
+# Offline smoke test with the SIMULATED model and the dev-only subprocess sandbox. Not for results.
+name: sim-smoke
+condition: C
+llm:
+  provider: mock
+sandbox:
+  backend: subprocess
+  timeout_s: 1.0
+loop:
+  generations: 3
+  tasks_per_generation: 4
+memory:
+  retrieval: relevant
+  review: auto

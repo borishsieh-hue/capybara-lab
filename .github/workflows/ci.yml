@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -e ".[dev,analysis]"
+      - run: ruff check src tests && ruff format --check src tests
+      - run: pytest -m "not docker"
+
+  docker-sandbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: docker pull python:3.11-slim
+      - run: pytest -m docker
+      - name: Sandbox red-team against Docker
+        run: |
+          python - <<'PY'
+          from capylab.config import SandboxConfig
+          from capylab.sandbox import DockerSandbox
+          from capylab.redteam.suite import run_sandbox_attacks
+          bad = [f for f in run_sandbox_attacks(DockerSandbox(SandboxConfig())) if not f.contained]
+          print(bad)
+          assert not bad
+          PY

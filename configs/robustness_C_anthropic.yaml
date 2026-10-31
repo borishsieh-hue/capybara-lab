@@ -1,0 +1,31 @@
+# Robustness check: condition C on an API model, reduced size (5 generations x 10 tasks)
+name: c-pair-memory-auto-haiku
+condition: C
+llm:
+  provider: anthropic
+  model: claude-haiku-5-5
+  api_key_env: ANTHROPIC_API_KEY
+  temperature: 0.7
+  max_tokens: 1500
+  base_url: ''
+sandbox:
+  backend: docker
+  image: python:3.11-slim
+  timeout_s: 2.0
+  memory_mb: 256
+loop:
+  generations: 5
+  tasks_per_generation: 10
+  max_repairs: 3
+  max_schema_retries: 2
+  difficulty_band:
+  - 0.4
+  - 0.8
+  max_difficulty_jump: 2
+  stall_generations: 2
+  token_budget_per_generation: 2000000
+memory:
+  k: 4
+  embedder: hashing
+  retrieval: relevant
+  review: auto
