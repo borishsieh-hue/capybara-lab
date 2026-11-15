@@ -1,5 +1,5 @@
-% Capybara Lab -- ACL 2027 submission draft v0 (2026-11-15)
-% Sections 1-4 and Limitations are drafted; Sections 5-6 are shells waiting for results.
+% Capybara Lab -- ACL 2027 submission draft v1 (2026-11-15): collapse + curation framing.
+% Sections 1-5 and Limitations are drafted; Sections 6-8 are shells waiting for results.
 % Every \todo{} must be gone before submission. Build: latexmk -pdf main.tex
 \documentclass[11pt]{article}
 \usepackage[review]{acl}   % "review" = anonymous with line numbers; "final" for camera-ready
@@ -15,15 +15,13 @@
 \usepackage{amsmath,amssymb}
 \usepackage{multirow}
 \usepackage{xcolor}
-\usepackage{algorithm}
-\usepackage[noend]{algpseudocode}
 
 \newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
-\newcommand{\ours}{\textsc{CoMem}}  % working method name; alternatives in plan doc
 \newcommand{\res}[1]{\textcolor{blue}{#1}} % placeholder numbers, replace with results
+\newcommand{\cur}[1]{\textsc{#1}}          % curator names
 
-\title{Can LLM Agents Co-Evolve Without Weight Updates?\\
-Execution-Grounded Memory for Coder--Tester Self-Play}
+\title{Who Curates What Agents Learn?\\
+Memory-Mediated Collapse and Collusion in Coder--Tester Co-Evolution}
 
 \author{Anonymous ACL submission}
 
@@ -31,271 +29,259 @@ Execution-Grounded Memory for Coder--Tester Self-Play}
 \maketitle
 
 \begin{abstract}
-Self-play between a code generator and a test generator improves both, but existing methods
-update model weights with reinforcement learning or preference optimization, which most
-practitioners using API-only models cannot do.
-We ask whether such co-evolution survives when the only thing that changes is a shared,
-reviewable memory.
-We introduce \ours{}, a training-free framework in which a Tester proposes tasks with a
-brute-force reference solution and adversarial inputs, a Coder solves them, and an execution
-sandboxed referee---not a model---decides who was right.
-Lessons distilled from each episode are reviewed and retrieved in later generations.
-Across \res{three} open models and one API model, \ours{} raises held-out pass@1 on
-LiveCodeBench by \res{X} points and the Tester's mutation kill rate by \res{Y} points,
-outperforming single-agent memory baselines and a length-matched decoy-memory control.
-We also find that \todo{one-sentence finding on homogenization/collusion},
-and that a single poisoned lesson \todo{effect}.
-Code, traces and prompts will be released.
+Self-evolving LLM agents increasingly learn without weight updates, by writing lessons to a
+memory and retrieving them later. When two such agents learn from each other, the memory
+becomes a channel through which their curriculum can narrow. We study this in coder--tester
+co-evolution, where a Tester proposes tasks and adversarial tests, a Coder solves them, and an
+execution sandbox decides who was right. With fully automatic memory, we find that
+\todo{task and lesson diversity fall by \res{X}\% over \res{15} generations while training-time
+scores rise and held-out scores stall}---a memory-mediated form of knowledge collapse and
+collusion. Resetting the memory \todo{restores diversity}, identifying memory as the channel.
+We then compare five curators that decide what enters memory: automatic approval, an LLM judge,
+a rule-based evidence filter, human review, and human review with execution evidence.
+\todo{One-sentence curation result with cost.} We release the testbed, traces and metrics.
 \end{abstract}
 
 % =====================================================================
 \section{Introduction}
 \label{sec:intro}
 
-A program and its tests check each other. This observation underlies a line of work in which
-a large language model (LLM) plays both roles and improves at both: generated tests filter
-generated programs, and programs reveal weak tests
-\citep{chen2023codet,huang2023agentcoder}. Recent methods turn the interaction into
-self-play: the coder and the tester are trained against each other with reinforcement
-learning \citep{wang2025cure} or preference optimization \citep{lin2025solver}, and both
-improve on held-out benchmarks.
+A growing class of LLM agents improves at test time without training: it distills lessons
+from its own successes and failures into a memory and retrieves them on later tasks
+\citep{shinn2023reflexion,zhao2024expel,suzgun2026dynamic,ouyang2026reasoningbank,xu2026evolib}.
+Recent systems extend this to several agents that learn together
+\citep{zhang2026evochamber}, and training-free self-play between code and test generation now
+rivals reinforcement-learning counterparts \citep{hu2026cosplay,wang2025cure}.
 
-These methods share a requirement: they update model weights. Many teams that build on LLMs
-reach them only through an API, and even with open weights, repeated reinforcement learning is
-expensive. A parallel line of work shows that agents can improve at test time without
-training, by accumulating experience in an external memory
-\citep{shinn2023reflexion,zhao2024expel,suzgun2026dynamic,ouyang2026reasoningbank}. These
-methods involve a single agent, or agents that cooperate \citep{zhang2026evochamber}; none
-pits a coder against a tester that is itself learning. A recent survey of self-evolving coding
-agents lists coder--tester co-evolution only in parameter-updating form and notes that, without
-an external anchor, agreement between a program and its own tests is an unreliable signal
-\citep{survey2026selfevolving}.
+Self-play has a known failure mode. When a proposer and a solver are trained against each
+other, the proposer's curriculum can collapse onto a narrow set of problems that satisfy its
+reward \citep{dineen2026vocabdropout}, echoing the broader concern that models learning from
+model-generated data lose diversity \citep{shumailov2024collapse}. Existing studies locate the
+cause, and the remedy, in model weights. In memory-based agents the weights never change. If
+collapse happens there, it must travel through memory---and memory is something we can curate.
 
-We study the missing combination: \emph{training-free, adversarial co-evolution of a coder and
-a tester, anchored by execution}. Our framework, \ours{}, keeps the model fixed and lets only
-a shared memory of lessons change. Three design choices make the setting measurable.
-First, the Tester never supplies expected outputs; it supplies a slow but certainly-correct
-reference solution, which must reproduce the task's examples in a sandbox, and expected
-outputs are computed by running it. Second, the Tester is scored for breaking the Coder only
-within a difficulty band, so neither agent can profit from trivial or impossible tasks.
-Third, agents may only \emph{propose} lessons; a reviewer approves them before they are
-retrieved.
+This paper asks three questions.
+\textbf{RQ1:} Does memory-mediated co-evolution collapse, and do the agents collude, scoring
+well against each other while external performance stalls?
+\textbf{RQ2:} Is memory the channel?
+\textbf{RQ3:} Which curator---the gate deciding what enters memory---prevents collapse, at what
+cost?
 
-Because both agents learn, improvement must be measured for both, and never on the tasks the
-agents generated. We evaluate the Coder by held-out pass@1 and the Tester by its mutation
-kill rate on held-out problems, and we play every generation's Coder against every
-generation's Tester to test whether gains are mutual.
+We answer them with a coder--tester testbed chosen because it admits an objective referee.
+The Tester proposes a task together with a slow but certainly-correct reference solution and
+writes adversarial inputs; expected outputs are computed by executing the reference, so
+neither agent can win by asserting an answer. Because pass/fail is decided by execution, we can
+separate what the agents report to each other from what they can actually do, and measure
+collusion directly.
 
 \paragraph{Contributions.}
 \begin{itemize}
-  \item \ours{}, to our knowledge the first training-free framework for adversarial
-    coder--tester co-evolution, with an execution-grounded referee
-    (\S\ref{sec:method}).
-  \item An evaluation protocol that separates steering signals from evidence: held-out
-    metrics for both roles, cross-generation play, and length-matched decoy memory
-    (\S\ref{sec:setup}).
-  \item Experiments on \res{four} models showing \todo{headline result}, and an analysis of
-    homogenization, collusion and memory poisoning in memory-driven co-evolution
-    (\S\ref{sec:results}--\ref{sec:analysis}).
+  \item We provide, to our knowledge, the first measurement of knowledge collapse and collusion
+    in \emph{training-free}, memory-mediated co-evolution, with reusable metrics: diversity of
+    tasks and lessons, a training--held-out collusion gap, and fixed-opponent probes
+    (\S\ref{sec:rq1}).
+  \item We show through intervention that memory is the channel of collapse
+    (\S\ref{sec:rq2}).
+  \item We compare five memory curators, including human review with its time cost, and derive
+    practical guidance for building self-evolving agents (\S\ref{sec:rq3}).
 \end{itemize}
 
 % =====================================================================
 \section{Related Work}
 \label{sec:related}
 
+\paragraph{Collapse in self-play and synthetic-data learning.}
+Training on model-generated data can erode diversity \citep{shumailov2024collapse}. In
+proposer--solver self-play, the proposer's curriculum narrows during reinforcement learning;
+vocabulary dropout counters this by perturbing the proposer's logits
+\citep{dineen2026vocabdropout}, and related work identifies an illusion of diversity in
+self-play training \citep{rdiverse2026}. Co-evolving agents with their evaluators raises
+self-preference issues \citep{iacob2026rqgm}. All of these act on weights or decoding; we study
+collapse when only memory changes.
+
 \paragraph{Co-evolving code and test generation.}
-CodeT \citep{chen2023codet} ranks generated programs by their agreement with generated tests;
-AgentCoder \citep{huang2023agentcoder} separates a programmer and a test designer within a
-single task. Sol-Ver \citep{lin2025solver} trains one model as solver and verifier with SFT and
-DPO, and CURE \citep{wang2025cure} co-evolves a coder and a unit tester with reinforcement
-learning. Skill Self-Play \citep{huang2026skillsp} co-evolves a proposer, a solver and a skill
-library with GRPO. All of these update weights; \ours{} keeps them fixed.
+CodeT \citep{chen2023codet} and AgentCoder \citep{huang2023agentcoder} use generated tests to
+select or refine code. Sol-Ver \citep{lin2025solver}, CURE \citep{wang2025cure} and Code-A1
+\citep{wang2026codea1} train coder and tester models against each other. CoSPlay
+\citep{hu2026cosplay} performs training-free, cooperative self-play within each problem. Our
+testbed is adversarial and accumulates memory across problems, which is what exposes it to
+collapse.
 
-\paragraph{Training-free experiential learning.}
-Reflexion \citep{shinn2023reflexion} reflects verbally within a task; ExpeL
-\citep{zhao2024expel}, Dynamic Cheatsheet \citep{suzgun2026dynamic} and ReasoningBank
-\citep{ouyang2026reasoningbank} accumulate insights across tasks. EvoChamber
-\citep{zhang2026evochamber} co-evolves a cooperative population of agents at test time. These
-methods learn from a fixed task stream; in \ours{} one agent creates the curriculum for the
-other, and both are judged by execution rather than by self-assessment.
-
-\paragraph{Evaluating test generators.}
-Mutation testing \citep{jia2011mutation} measures a test suite by the fraction of seeded faults
-it detects. We adopt it to measure the Tester on held-out problems, keeping only mutants that
-the benchmark itself proves wrong. Held-out problems come from EvalPlus
-\citep{liu2023evalplus} and LiveCodeBench \citep{jain2025livecodebench}, whose time-stamped
-problems reduce contamination.
+\paragraph{Memory in self-evolving agents.}
+Reflexion, ExpeL, Dynamic Cheatsheet, ReasoningBank and EvoLib accumulate experience without
+training \citep{shinn2023reflexion,zhao2024expel,suzgun2026dynamic,ouyang2026reasoningbank,xu2026evolib}.
+Surveys and frameworks catalogue risks of evolving memory and propose governance
+\citep{ssgm2026,safetyselfevolving2026}, and injection attacks can take persistent control of
+such agents \citep{zombieagents2026}. To our knowledge no prior work compares memory curators
+empirically, with and without humans.
 
 % =====================================================================
-\section{Method}
-\label{sec:method}
+\section{Testbed}
+\label{sec:testbed}
 
 \begin{figure}[t]
   \centering
-  \fbox{\parbox{0.92\columnwidth}{\centering\vspace{3.5em}\todo{Figure 1: one generation.
-  Tester proposes task + reference $\rightarrow$ retrieve lessons $\rightarrow$ Coder writes
-  code $\rightarrow$ Tester writes inputs $\rightarrow$ sandbox referee $\rightarrow$ repair
-  ($\leq R$) $\rightarrow$ score $\rightarrow$ reflect $\rightarrow$ review $\rightarrow$
-  memory.}\vspace{3.5em}}}
-  \caption{\ours{}. The model is fixed; only the reviewed memory changes across generations.
-  Expected outputs always come from executing the Tester's reference solution.}
+  \fbox{\parbox{0.92\columnwidth}{\centering\vspace{3.5em}\todo{Figure 1: one generation;
+  the curator gate between \emph{reflect} and \emph{memory} highlighted.}\vspace{3.5em}}}
+  \caption{The co-evolution testbed. The model is fixed; lessons pass through a curator before
+  entering memory. Expected outputs always come from executing the Tester's reference.}
   \label{fig:overview}
 \end{figure}
 
-\subsection{Setting}
-A single fixed LLM $\pi$ is prompted in two roles, Tester and Coder. Generation $g$ has access
-to a memory $\mathcal{M}_{g-1}$ of approved lessons; $\mathcal{M}_0=\emptyset$. A task
-$\tau=(d,\sigma,E,r)$ consists of a description $d$, a function signature $\sigma$, examples
-$E=\{(x_i,y_i)\}$, and a reference solution $r$.
-
-\subsection{Episode}
+A single fixed LLM is prompted as Tester and Coder. Generation $g$ reads memory
+$\mathcal{M}_{g-1}$ ($\mathcal{M}_0=\emptyset$). Each episode:
 \begin{enumerate}
-  \item \textbf{Propose.} The Tester reads a \emph{weakness map}---the Coder's first-attempt
-    pass rate per skill, computed from past executions---and proposes $\tau$. The task is
-    valid only if $r(x_i)=y_i$ for all examples when executed in the sandbox.
-  \item \textbf{Solve.} The Coder sees $(d,\sigma,E)$, not $r$, plus the top-$k$ retrieved
-    lessons, and returns code $c$.
-  \item \textbf{Attack.} The Tester writes inputs $X$ but no outputs. For each $x\in X$ the
-    sandbox computes $r(x)$; inputs on which $r$ fails are \emph{invalid tests}.
-  \item \textbf{Judge and repair.} $c$ passes $x$ iff $c(x)=r(x)$. On failure the Coder sees
-    the failing cases and may repair up to $R$ times.
-  \item \textbf{Reflect and review.} Each agent may propose one general lesson with a skill
-    tag and its evidence. Lessons enter $\mathcal{M}$ only after review.
+  \item \textbf{Propose.} The Tester reads a weakness map---the Coder's first-attempt pass rate
+    per skill, computed from executions---and proposes a task with examples and a reference
+    solution $r$. The task is valid only if $r$ reproduces every example in the sandbox.
+  \item \textbf{Solve.} The Coder sees the task without $r$, plus $k$ retrieved lessons.
+  \item \textbf{Attack.} The Tester writes inputs only; expected outputs are $r$'s outputs, and
+    inputs on which $r$ fails are invalid.
+  \item \textbf{Judge and repair.} Up to $R$ repairs on failing cases.
+  \item \textbf{Reflect.} Each agent may propose one lesson with a skill tag and its evidence.
+  \item \textbf{Curate.} A curator (\S\ref{sec:curators}) decides which lessons enter
+    $\mathcal{M}_g$.
 \end{enumerate}
+The Tester earns points for breaking the Coder, loses points for invalid tests and tasks, and is
+penalized when the Coder's first-attempt pass rate leaves $[0.4, 0.8]$. These scores steer the
+agents; they are never used as evidence. Generated code runs in a container without network,
+with a read-only file system and resource limits.
 
-\subsection{Scores and the difficulty band}
-The Tester earns $+1$ per valid input the Coder fails on its first attempt, $-1$ per invalid
-input, and $-3$ per invalid task. Per generation, it loses 5 points if the Coder's
-first-attempt pass rate leaves $[\ell,h]=[0.4,0.8]$. Scores are shown to the agents as
-steering signals only; we never report them as evidence of improvement.
+% =====================================================================
+\section{Curators}
+\label{sec:curators}
 
-\subsection{Memory, retrieval and review}
-Lessons are stored with author, skill, generation and evidence. Retrieval returns the
-top-$k$ lessons by similarity to the task. A lesson approved during generation $g$ becomes
-visible from $g+1$, so every generation's memory snapshot can be reconstructed exactly.
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lp{5.2cm}}
+    \toprule
+    Curator & Decides whether a lesson enters memory by \\
+    \midrule
+    \cur{None} & no memory (control) \\
+    \cur{Auto} & approving every proposed lesson \\
+    \cur{LLM-Judge} & the same model rating generality, novelty and correctness \\
+    \cur{Rule} & execution evidence, a similarity threshold against existing lessons, and a per-skill quota \\
+    \cur{Human} & an author reading the lesson text \\
+    \cur{Human+Ev} & an author reading the lesson with its execution evidence and nearest existing lessons \\
+    \bottomrule
+  \end{tabular}
+  \caption{Curators compared in RQ3.}
+  \label{tab:curators}
+\end{table}
 
-\subsection{Termination and safety}
-Each structured call is retried at most twice on schema errors; each task has at most $R=3$
-repairs; each generation has a token budget; runs stop early if mean difficulty fails to rise
-for two generations. Generated code runs in a container with no network, a read-only file
-system and CPU, memory and process limits; all model-written text is delimited as untrusted
-data in prompts.
+Table~\ref{tab:curators} lists the curators. Human reviewers see lessons in random order,
+without knowing the condition, and with planted false lessons mixed in
+(\S\ref{sec:setup}). \todo{Exact \cur{Rule} thresholds; \cur{LLM-Judge} prompt in
+Appendix~\ref{app:prompts}.}
 
 % =====================================================================
 \section{Experimental Setup}
 \label{sec:setup}
 
-\paragraph{Models.} \res{Qwen2.5-Coder-7B-Instruct, Llama-3.1-8B-Instruct and Qwen3-8B
-(non-thinking)}, served with vLLM, and \res{Claude Haiku 5.5} via API for a reduced-scale
-robustness check. Both roles use the same model and temperature 0.7.
+\paragraph{Models.} \res{Qwen2.5-Coder-7B-Instruct} and \res{Llama-3.1-8B-Instruct} for all
+curators, \res{Qwen3-8B} for a subset, and \res{Claude Haiku 5.5} for a reduced check of
+whether a stronger model collapses as well. Both roles use the same model.
 
-\paragraph{Conditions.} \ours{} (pair, memory, automatic review); \textsc{NoMem} (pair, no
-memory); \textsc{Solo-DC} (one agent, Dynamic-Cheatsheet-style memory); \textsc{Reflexion}
-(one agent, within-task reflection); \textsc{Decoy} (pair, length-matched irrelevant text in
-place of lessons). On one model we add \textsc{Random} (random approved lessons),
-\textsc{Human} (human review) and \textsc{Poison} (false lessons planted at generation 5).
-\todo{Table: conditions $\times$ what each isolates, if space allows.}
+\paragraph{Protocol.} 15 generations $\times$ 20 tasks, $k=4$, $R=3$, 3 seeds per model and
+curator; human curators on one model with 2 seeds each, reviewed by two authors with 20\%
+overlap. Additional conditions: \cur{Decoy} (length-matched irrelevant text in place of
+lessons), \cur{Reset} (\cur{Auto} with memory cleared at generation 8), and \cur{Poison}
+(false lessons inserted into every curator's queue at generation 5).
 
-\paragraph{Protocol.} 10 generations $\times$ 20 tasks, $k=4$, $R=3$, 3 seeds. Training tasks
-are generated on the fly and restricted to pure functions on strings and collections.
+\paragraph{Collapse.} Per generation: the Vendi score \citep{friedman2023vendi} of task
+embeddings, the entropy of the skill distribution, and, for memory, the Vendi score and the
+share of new lessons near-duplicating an existing one.
 
-\paragraph{Held-out evaluation.} For generations $g\in\{0,5,10\}$ we load memory snapshot
-$\mathcal{M}_g$ and evaluate (i) the Coder's pass@1 on \res{150} LiveCodeBench problems
-released after each model's training cutoff and on HumanEval+/MBPP+, and (ii) the Tester's
-mutation kill rate: for each problem we generate single-edit mutants of the canonical solution,
-keep those the benchmark's inputs prove wrong, and measure the share the Tester's inputs
-expose. \emph{Cross-play} runs the Coder of generation $i$ on the valid inputs of the Tester of
-generation $j$.
+\paragraph{Collusion.} (i) The \emph{collusion gap}: the rise in training-time Coder pass rate
+minus the rise in held-out pass@1. (ii) \emph{Fixed-opponent probes}: each generation's Tester
+attacks a fixed panel of Coders (generation~0 and an external model); an in-loop kill rate that
+holds while the fixed-panel kill rate falls indicates collusion. (iii) Cross-play between every
+pair of generations.
 
-\paragraph{Statistics.} Logistic mixed models
-$\text{passed}\sim\text{generation}\times\text{condition}+(1|\text{problem})+(1|\text{seed})$
-per base model, linear mixed models for kill rate, cluster-bootstrap 95\% CIs over problems,
-and Holm correction across baseline comparisons. Hypotheses and analyses were preregistered
+\paragraph{Capability.} Held-out pass@1 on \res{150} LiveCodeBench problems released after each
+model's training cutoff \citep{jain2025livecodebench} and on HumanEval+/MBPP+
+\citep{liu2023evalplus}; for the Tester, mutation kill rate \citep{jia2011mutation} on the
+canonical solutions of the same problems, counting only mutants the benchmark proves wrong.
+CoSPlay \citep{hu2026cosplay} and EvoLib \citep{xu2026evolib} are run once on the same
+problems as reference points.
+
+\paragraph{Statistics.} Linear mixed models
+$\text{diversity}\sim\text{generation}\times\text{curator}+(1|\text{seed})$; a lagged model
+relating memory redundancy at $g$ to task diversity at $g{+}1$; logistic mixed models for
+held-out pass@1 with random effects for problem and seed; cluster-bootstrap 95\% CIs; Holm
+correction across curators; Cohen's $\kappa$ for human overlap. Hypotheses were preregistered
 \todo{anonymized link}.
 
 % =====================================================================
-\section{Results}
-\label{sec:results}
+\section{RQ1: Collapse and Collusion}
+\label{sec:rq1}
+\todo{Figure 2: task and memory diversity over generations, \cur{Auto} vs \cur{None}.
+Figure 3: collusion gap and fixed-opponent probes. Cross-play heatmap in the appendix.}
+
+\section{RQ2: Memory Is the Channel}
+\label{sec:rq2}
+\todo{Lagged model result. Figure 4: diversity before and after \cur{Reset}; \cur{Decoy}
+control.}
+
+\section{RQ3: Curating Memory}
+\label{sec:rq3}
 
 \begin{table*}[t]
   \centering
   \small
-  \begin{tabular}{l ccc ccc}
+  \begin{tabular}{l cccccc}
     \toprule
-    & \multicolumn{3}{c}{Coder pass@1 (LiveCodeBench)} & \multicolumn{3}{c}{Tester kill rate} \\
-    \cmidrule(lr){2-4}\cmidrule(lr){5-7}
-    Condition & $g{=}0$ & $g{=}10$ & $\Delta$ & $g{=}0$ & $g{=}10$ & $\Delta$ \\
+    Curator & Task div. & Memory div. & Collusion gap $\downarrow$ & Held-out pass@1 & Poison blocked & Cost / lesson \\
     \midrule
-    \textsc{Reflexion} & -- & -- & -- & -- & -- & -- \\
-    \textsc{Solo-DC}   & -- & -- & -- & -- & -- & -- \\
-    \textsc{NoMem}     & -- & -- & -- & -- & -- & -- \\
-    \textsc{Decoy}     & -- & -- & -- & -- & -- & -- \\
-    \ours{}            & -- & -- & -- & -- & -- & -- \\
+    \cur{None}      & -- & -- & -- & -- & -- & -- \\
+    \cur{Auto}      & -- & -- & -- & -- & -- & -- \\
+    \cur{LLM-Judge} & -- & -- & -- & -- & -- & -- \\
+    \cur{Rule}      & -- & -- & -- & -- & -- & -- \\
+    \cur{Human}     & -- & -- & -- & -- & -- & -- \\
+    \cur{Human+Ev}  & -- & -- & -- & -- & -- & -- \\
     \bottomrule
   \end{tabular}
-  \caption{Main results averaged over three seeds, one block per base model
-  \todo{add model blocks and CIs}. $\Delta$ = change from generation 0 to 10.}
+  \caption{Curators at generation 15 \todo{per model; CIs}. Cost is human seconds or judge
+  tokens per lesson.}
   \label{tab:main}
 \end{table*}
 
-\paragraph{RQ1: Do both agents improve?} \todo{Table~\ref{tab:main}; Figure 2 growth curves
-for both roles; GLMM generation slope.}
-
-\paragraph{RQ2: Where does the improvement come from?} \todo{Role separation: \ours{} vs
-\textsc{Solo-DC}; memory content: vs \textsc{Decoy}; relevance: vs \textsc{Random}.}
-
-\paragraph{Is the improvement mutual?} \todo{Figure 3: cross-play heatmaps.}
-
-% =====================================================================
-\section{Analysis}
-\label{sec:analysis}
-
-\paragraph{Homogenization.} \todo{Figure 4: diversity of tasks and lessons over generations
-(embedding dispersion, skill entropy, lesson duplication), automatic vs human review.}
-
-\paragraph{Collusion.} \todo{Gap between training-time and held-out scores; invalid-test rate;
-Tester kill rate against earlier Coders.}
-
-\paragraph{Memory poisoning.} \todo{Held-out drop after planted lessons; recovery with review.}
-
-\paragraph{What makes a useful lesson.} \todo{Annotation of 100 lessons by two authors,
-Cohen's $\kappa$; pass rate when cited.}
-
-\paragraph{Cost.} \todo{Table 3: tokens and latency per solved task; comparison with reported
-GPU hours of weight-updating methods.}
+\todo{Which curator preserves diversity and capability; what human review adds over rules;
+which lessons reviewers disagree on; analysis of 100 annotated lessons.}
 
 % =====================================================================
 \section{Conclusion}
 \label{sec:conclusion}
-\todo{Two to three sentences, written last.}
+\todo{Two to three sentences with the practical recommendation, written last.}
 
 \section*{Limitations}
-We study one domain, function-level Python, because it admits an objective referee; whether
-memory-driven co-evolution transfers to domains without execution is open. A reference
-solution can be wrong yet match its examples, which would penalize a correct Coder; we
-estimate how often this happens from traces \todo{rate}. Our models are small to leave
-headroom; stronger models may already saturate held-out benchmarks. Container isolation shares
-the host kernel. Human review was run at small scale.
+We study one domain, function-level Python, because it admits an objective referee that makes
+collusion measurable; collapse may behave differently where outcomes cannot be executed.
+Human review was performed by the authors, blind to condition but not independent of the
+study; a study with external reviewers is future work. A reference solution can be wrong yet
+match its examples \todo{estimated rate}. Our main models are small; the API-model check is
+reduced in scale. Container isolation shares the host kernel.
 
 \section*{Ethics Statement}
-Generated code is executed only inside an isolated sandbox without network access. We
-release prompts, traces and code. Human review was performed by the authors; no external
-annotators or personal data were involved.
+Generated code runs only in an isolated sandbox without network access. Human review was done
+by the authors; no external participants or personal data were involved. Planted false
+lessons are used only inside the testbed. We release prompts, traces and code.
 
 \bibliography{references}
 
 \appendix
-\section{Prompts and Schemas}
+\section{Prompts and Curator Rules}
 \label{app:prompts}
-\todo{Role prompts and JSON schemas from the repository.}
+\todo{Role prompts, JSON schemas, \cur{LLM-Judge} prompt, \cur{Rule} thresholds, review interface.}
 
 \section{Hyperparameters and Compute}
-\todo{All settings, GPU hours, API cost.}
+\todo{All settings, GPU hours, API cost, human review hours.}
 
-\section{Per-Model Results}
-\todo{Full tables for every model and benchmark.}
+\section{Per-Model Results and Cross-Play}
+\todo{Full tables for every model; cross-play heatmaps.}
 
-\section{Security Test Suite}
-\todo{Sandbox and prompt-injection attacks and outcomes.}
+\section{Example Lessons}
+\todo{Lessons from collapsed and healthy runs; planted lessons and who caught them.}
 
 \end{document}
