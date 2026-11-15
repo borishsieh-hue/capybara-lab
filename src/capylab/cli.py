@@ -146,6 +146,21 @@ def poison(
 
 
 @app.command()
+def gate(
+    memory_run: Path = typer.Argument(..., exists=True, file_okay=False, help="Condition C run"),
+    baseline_run: Path = typer.Argument(..., exists=True, file_okay=False, help="Condition B run"),
+    low: float = typer.Option(0.3, help="Minimum generation-0 pass@1"),
+    high: float = typer.Option(0.7, help="Maximum generation-0 pass@1"),
+) -> None:
+    """Pilot go/no-go check on held-out results (needs `capylab eval` on both runs)."""
+    from capylab.eval.gate import pilot_gate
+
+    result = pilot_gate(memory_run, baseline_run, low=low, high=high)
+    typer.echo(result.render())
+    raise typer.Exit(0 if result.go else 1)
+
+
+@app.command()
 def report(
     run_dirs: list[Path] = typer.Argument(..., help="Run directories to include"),
     out: Path = typer.Option(Path("results"), help="Output directory"),

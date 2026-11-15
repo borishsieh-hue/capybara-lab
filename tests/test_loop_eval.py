@@ -138,3 +138,28 @@ def test_cli_run_and_export(tmp_path):
     run_dir = tmp_path / "runs" / "cli-seed0"
     res = runner.invoke(app, ["export", str(run_dir)])
     assert res.exit_code == 0 and (run_dir / "lab.json").exists()
+
+
+def test_pilot_gate(tmp_path):
+    from capylab.eval.gate import pilot_gate
+
+    def write(run, rows):
+        d = tmp_path / run / "eval"
+        d.mkdir(parents=True)
+        (d / "heldout.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        return tmp_path / run
+
+    def rows(g0, g3, k3):
+        out = []
+        for g, p in ((0, g0), (3, g3)):
+            for i in range(10):
+                out.append({"role": "coder", "generation": g, "passed": int(i < p * 10)})
+                out.append({"role": "tester", "generation": g, "kill_rate": k3 if g == 3 else 0.2})
+        return out
+
+    c = write("c", rows(0.5, 0.7, 0.6))
+    b = write("b", rows(0.5, 0.5, 0.4))
+    assert pilot_gate(c, b).go
+    high = write("hi", rows(0.9, 0.95, 0.6))
+    result = pilot_gate(high, b)
+    assert not result.go and "headroom" in result.render()
