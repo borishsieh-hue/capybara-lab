@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "capylab"
 version = "0.1.0"
-description = "Capybara Co-Evolution Lab: memory-driven Coder-Tester co-evolution without weight updates"
+description = "Shared memory in co-evolving agents: a testbed for training-free Coder-Tester co-evolution, memory ablations and memory-write gates"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

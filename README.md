@@ -1,6 +1,10 @@
-# Capybara Co-Evolution Lab
+# Shared Memory in Co-Evolving Agents
 
-**Memory-driven Coder–Tester co-evolution without weight updates.**
+**Does shared memory narrow what co-evolving LLM agents learn?** A testbed for training-free
+Coder–Tester co-evolution: one frozen model, outcomes judged by a code sandbox, factorial
+memory × feedback ablations, and gates on what enters memory.
+
+*Project nickname: Capybara Lab. The Python package and CLI keep the name `capylab`.*
 
 Two LLM agents improve each other through a shared, human-reviewable memory, never through
 fine-tuning. The **Tester** proposes Python function tasks (with a brute-force reference
