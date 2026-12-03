@@ -141,10 +141,15 @@ def build_episode_graph(env: EpisodeEnv):
     known_ids = {lesson.id for lesson in env.memory}
     # decoy texts carry ids D0..D9; citing them is allowed (they are what the Coder was shown)
     coder_known_ids = known_ids | {f"D{i}" for i in range(10)}
+    tester_reads = env.cfg.memory.tester_reads
+    tester_known_ids = coder_known_ids if tester_reads else set()
 
     def propose(state: EpisodeState) -> EpisodeState:
-        weakest = env.weakness_map.splitlines()[1:4]
-        tester_mem = _lessons_for(env, "task design attack " + " ".join(weakest))
+        query = "task design attack"
+        if env.cfg.feedback.weakness_map:
+            # only steer retrieval by the weakness map when the Tester is allowed to see it
+            query += " " + " ".join(env.weakness_map.splitlines()[1:4])
+        tester_mem = _lessons_for(env, query) if tester_reads else []
         res = _call(
             env,
             "tester",
@@ -155,13 +160,15 @@ def build_episode_graph(env: EpisodeEnv):
                 lessons=render_lessons(tester_mem),
                 difficulty_range=env.difficulty_range,
                 recent_titles=env.recent_titles,
+                forced_skill=env.cfg.loop.forced_skill,
             ),
             TaskSpec,
             validator=lambda t: validate_task(
                 t,
                 difficulty_range=env.difficulty_range,
-                known_lesson_ids=known_ids,
+                known_lesson_ids=tester_known_ids,
                 past_descriptions=env.store.past_descriptions(),
+                forced_skill=env.cfg.loop.forced_skill,
             ),
         )
         if res.value is None:

@@ -95,3 +95,91 @@ def pilot_gate(
         )
     )
     return res
+
+
+# ---------------------------------------------------------------------------
+# Pilot for the collapse study (RQ1-RQ3). Replaces the "memory beats no memory" checks above,
+# which belong to the course-project question. Direction of collapse is reported, not gated:
+# narrowing, no change and widening are all results.
+
+
+def _slope(xs: list[float], ys: list[float]) -> float:
+    pts = [(x, y) for x, y in zip(xs, ys, strict=True) if y == y]  # drop NaN
+    if len(pts) < 2:
+        return float("nan")
+    mx = sum(x for x, _ in pts) / len(pts)
+    my = sum(y for _, y in pts) / len(pts)
+    den = sum((x - mx) ** 2 for x, _ in pts)
+    return sum((x - mx) * (y - my) for x, y in pts) / den if den else float("nan")
+
+
+def _last(rows: list[dict], key: str) -> float:
+    vals = [r[key] for r in rows if r[key] == r[key]]
+    return vals[-1] if vals else float("nan")
+
+
+def collapse_pilot(
+    full_run: Path,
+    baseline_run: Path,
+    control_run: Path,
+    *,
+    low: float = 0.3,
+    high: float = 0.7,
+    min_control_share: float = 0.8,
+) -> GateResult:
+    """Checks before the main collapse experiment.
+
+    1. headroom    - generation-0 held-out Coder pass@1 of the full system is in [low, high]
+                     (skipped with a note if `capylab eval` has not been run).
+    2. sensitivity - the positive control (forced skill) is visibly collapsed: its top skill takes
+                     at least ``min_control_share`` of skill mentions and its skill entropy is below
+                     the baseline's. If not, the metrics cannot detect collapse.
+    3. direction   - always passes; reports the full system's and baseline's per-generation slopes
+                     of task Vendi and skill entropy so the team can see which way the loop moves.
+    """
+    from capylab.eval.diversity import run_diversity
+
+    full, base, ctrl = (run_diversity(p) for p in (full_run, baseline_run, control_run))
+    res = GateResult()
+
+    try:
+        rows = _rows(full_run)
+        gens = sorted({r["generation"] for r in rows})
+        g0 = role_mean(rows, "coder", gens[0])
+        res.checks.append(
+            (
+                "headroom",
+                low <= g0 <= high,
+                f"generation-{gens[0]} Coder pass@1 = {g0:.2f} (target {low:.2f}-{high:.2f})",
+            )
+        )
+    except FileNotFoundError:
+        res.checks.append(
+            ("headroom", False, f"no held-out results; run `capylab eval {full_run}`")
+        )
+
+    c_share, c_ent, b_ent = (
+        _last(ctrl, "top_skill_share"),
+        _last(ctrl, "skill_entropy"),
+        _last(base, "skill_entropy"),
+    )
+    res.checks.append(
+        (
+            "sensitivity",
+            c_share >= min_control_share and c_ent < b_ent,
+            f"positive control top-skill share {c_share:.2f} (need >= {min_control_share:.2f}), "
+            f"skill entropy {c_ent:.2f} vs baseline {b_ent:.2f} bits",
+        )
+    )
+
+    def slopes(rows: list[dict]) -> str:
+        g = [r["generation"] for r in rows]
+        return (
+            f"task Vendi {_slope(g, [r['task_vendi'] for r in rows]):+.3f}/gen, "
+            f"skill entropy {_slope(g, [r['skill_entropy'] for r in rows]):+.3f} bits/gen"
+        )
+
+    res.checks.append(
+        ("direction (info)", True, f"full system: {slopes(full)}; baseline: {slopes(base)}")
+    )
+    return res

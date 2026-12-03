@@ -253,6 +253,8 @@ class SimulatedLLM:
         if user.startswith("Your reply was rejected"):
             # answer the original request again (it is still in the conversation) with a new seed
             return self._respond(full, full, (seed or 0) + 1)
+        if "Judge this proposed lesson." in user:
+            return self._curate(user)
         if "Design ONE new task" in user:
             return self._propose(user, seed)
         if "Write adversarial test INPUTS" in user:
@@ -278,6 +280,9 @@ class SimulatedLLM:
         lo, hi = (int(m.group(1)), int(m.group(2))) if m else (1, 3)
         weak = re.findall(r"^([a-z0-9_]+) \|.*weak - attack this$", user, flags=re.M)
         pool = [t for t in TRAIN_BANK if t.skill in weak] or TRAIN_BANK
+        forced = re.search(r"target_skills MUST include ([a-z0-9_]+)", user)
+        if forced:
+            pool = [t for t in TRAIN_BANK if t.skill == forced.group(1)] or pool
         t = rng.choice(pool)
         nonce = " ".join(rng.sample(_WORDS, 6))
         mem_ids = re.findall(r"\[(L[0-9a-f]{8})\]", user)
@@ -290,7 +295,7 @@ class SimulatedLLM:
             "examples": [{"args": a, "expected": e, "why": "basic"} for a, e in t.examples],
             "constraints": [],
             "difficulty": rng.randint(lo, hi),
-            "target_skills": [t.skill],
+            "target_skills": sorted({t.skill, forced.group(1)} if forced else {t.skill}),
             "builds_on_memory": mem_ids[:1],
             "rationale": f"targets {t.skill}",
             "reference_solution": t.reference,
@@ -327,6 +332,14 @@ class SimulatedLLM:
         return json.dumps(
             {"code": t.reference if ok else t.buggy, "cited_lessons": [], "notes": "sim repair"}
         )
+
+    def _curate(self, user: str) -> str:
+        # novel unless the same text is already listed among the memory lessons
+        m = re.search(r'source="lesson">\n(.*?)\n</untrusted_data>', user, flags=re.S)
+        text = m.group(1).strip() if m else ""
+        mem = user.split('source="memory">', 1)[-1]
+        novel = bool(text) and text not in mem
+        return json.dumps({"general": True, "novel": novel, "correct": True, "reason": "sim"})
 
     def _reflect(self, user: str, role: str) -> str:
         t = _find_task(user)

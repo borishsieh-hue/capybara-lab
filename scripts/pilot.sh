@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Step 1 pilot: memory (C) vs no memory (B), 3 generations x 5 tasks, one seed,
-# evaluated on 30 HumanEval+ problems at generations 0 and 3, then the go/no-go gate.
+# Pilot for the collapse study: baseline (01), full system (04) and positive control (08),
+# one seed, a few generations; held-out evaluation of the full system; then the pilot checks.
 #
 # Prerequisites (see docs/pilot.md):
 #   ollama serve  &&  ollama pull qwen2.5-coder:7b-instruct
 #   Docker running, image python:3.11-slim pulled
 #   pip install -e ".[dev,analysis,heldout]"
 #
-# Usage: scripts/pilot.sh            (Docker sandbox, recommended)
-#        SANDBOX=subprocess scripts/pilot.sh   (no Docker; dev only, less isolation)
+# Usage: scripts/pilot.sh                     (Docker sandbox, recommended)
+#        SANDBOX=subprocess scripts/pilot.sh  (no Docker; dev only, less isolation)
 set -euo pipefail
 
 OUT="${OUT:-runs/pilot}"
 SANDBOX="${SANDBOX:-docker}"
 MODEL="${MODEL:-qwen2.5-coder:7b-instruct}"
 BASE_URL="${BASE_URL:-http://localhost:11434/v1}"
-GENS="${GENS:-3}"
-TASKS="${TASKS:-5}"
+GENS="${GENS:-5}"
+TASKS="${TASKS:-10}"
 LIMIT="${LIMIT:-30}"
 
 echo "== checking prerequisites"
@@ -28,7 +28,7 @@ fi
 python -c "import evalplus" 2>/dev/null || { echo "Install held-out data support: pip install -e '.[heldout]'"; exit 1; }
 
 mkdir -p "$OUT"
-for cfg in configs/C_pair_memory_auto.yaml configs/B_pair_no_memory.yaml; do
+for cfg in configs/01_no_memory_no_feedback.yaml configs/04_full_system.yaml configs/08_positive_control.yaml; do
   name=$(basename "$cfg" .yaml)
   echo "== co-evolution: $name (started $(date +%H:%M))"
   python - "$cfg" "$OUT/$name.yaml" "$SANDBOX" "$MODEL" "$BASE_URL" <<'PY'
@@ -44,18 +44,19 @@ PY
   capylab run "$OUT/$name.yaml" --generations "$GENS" --tasks "$TASKS" --output-dir "$OUT"
 done
 
-C_RUN="$OUT/pilot-c-pair-memory-auto-seed0"
-B_RUN="$OUT/pilot-b-pair-no-memory-seed0"
-for run in "$C_RUN" "$B_RUN"; do
-  echo "== held-out evaluation: $run (started $(date +%H:%M))"
-  capylab eval "$run" --source humaneval+ --limit "$LIMIT" --generations "0,$GENS"
-  capylab crossplay "$run"
-  capylab export "$run"
-done
+BASE="$OUT/pilot-no-memory-no-feedback-seed0"
+FULL="$OUT/pilot-full-system-seed0"
+CTRL="$OUT/pilot-positive-control-seed0"
 
-capylab report "$C_RUN" "$B_RUN" --out "$OUT/report"
+echo "== held-out evaluation: $FULL (started $(date +%H:%M))"
+capylab eval "$FULL" --source humaneval+ --limit "$LIMIT" --generations "0,$GENS"
+for run in "$BASE" "$FULL" "$CTRL"; do capylab export "$run"; done
+
+capylab report "$BASE" "$FULL" "$CTRL" --out "$OUT/report"
 echo
-echo "== go/no-go"
-capylab gate "$C_RUN" "$B_RUN" || true
+echo "== pilot checks"
+capylab pilot-check "$FULL" "$BASE" "$CTRL" || true
 echo
+echo "Also look at: the max_similarity column of the curation table is empty here (no curator);"
+echo "run configs/06_rule_gate.yaml for 2 generations to calibrate memory.curator.max_similarity."
 echo "Send back: $OUT/report/report.md, and zip $OUT (traces) if you can."

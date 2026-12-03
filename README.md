@@ -8,11 +8,14 @@ solution) and adversarial test inputs. The **Coder** solves them. A sandbox, not
 decides who was right. After each task both agents may propose a lesson; approved lessons are
 retrieved in later generations.
 
-> **Research question.** Can a Coder agent and a Tester agent co-evolve through shared memory
-> alone, so that both the Coder's held-out pass@1 and the Tester's bug-detection rate improve
-> across generations, more than a single self-testing agent or the same pipeline without memory?
+> **Research questions (ACL 2027).** With fully automatic shared memory, do task and lesson
+> diversity fall over generations, and does held-out capability keep pace (RQ1)? Is memory the
+> channel, rather than the weakness map and score feedback that also cross generations, and does
+> it matter whether the Tester reads memory (RQ2)? Can a cheap gate on memory writes preserve
+> diversity, and at what cost (RQ3)?
 
-Course project, INF 385T (LLMs and Agentic Workflows), UT Austin.
+Started as a course project for INF 385T (LLMs and Agentic Workflows), UT Austin; now the testbed
+for the ACL 2027 collapse study and two INF 398R master's reports.
 Authors: Cheng-Chin Hsieh, Chitse Chiang.
 
 ---
@@ -30,7 +33,7 @@ flowchart TD
     RP --> J
     J -->|pass or out of repairs| S[Score both agents]
     S --> RF[Reflect: each may propose one lesson]
-    RF --> HR[Review: human or auto]
+    RF --> HR[Review: human, or auto through a curator<br/>none / rule / llm]
     HR --> M[(Shared memory<br/>SQLite + vector index)]
     M -.next generation.-> R
     M -.next generation.-> WM
@@ -45,24 +48,29 @@ Key design decisions:
 | Information asymmetry | The Tester sees the weakness map but not the Coder's code (except in solo condition A, which tests exactly that blind spot). The Coder never sees the reference or the tests before its first attempt. |
 | Difficulty band | The Tester is penalised if the Coder's first-attempt pass rate leaves 40–80%, so neither side can farm points with trivial or impossible tasks. |
 | Memory is the only thing that changes | Same model, same weights, same prompts every generation. Each held-out evaluation uses the exact memory snapshot of that generation. |
-| Lessons need approval | Agents can only *propose* lessons. A reviewer (human in condition D, auto in C) approves, edits or rejects. Every lesson keeps its evidence and can be revoked. |
+| Lessons need approval | Agents can only *propose* lessons. A reviewer approves or rejects: a human, or automatically through a curator (`none` approves everything, `rule` and `llm` are the RQ3 gates). Every decision is logged in the `curation` table, and every lesson keeps its evidence and can be revoked. |
+| Three cross-generation signals | Shared memory, the weakness map and the previous generation's score summary. Each can be switched off (`memory.retrieval: none`, `feedback.*`), and `memory.tester_reads: false` hides memory from the Tester only. |
 
 The episode is a LangGraph state machine (`src/capylab/episode.py`); the generation loop,
 review gate and termination rules are in `src/capylab/loop.py`.
 
 ## Conditions
 
-| Config | Condition | What it isolates |
-| --- | --- | --- |
-| `configs/A_solo_memory.yaml` | A. Single agent writes its own tests, with memory | Value of a separate Tester |
-| `configs/B_pair_no_memory.yaml` | B. Coder + Tester, no memory | Value of memory |
-| `configs/C_pair_memory_auto.yaml` | C. Coder + Tester + memory, auto-approved | Full system without a human |
-| `configs/D_pair_memory_human.yaml` | D. Coder + Tester + memory, human-approved | Effect of oversight |
-| `configs/E_pair_decoy_memory.yaml` | E. Length-matched irrelevant memory | Is it the lessons' content or just a longer prompt? |
-| `configs/F_pair_random_memory.yaml` | F. Random approved lessons | Does retrieval relevance matter? |
-| `configs/robustness_C_anthropic.yaml` | C on an API model, reduced size | Does the result hold on another model? |
+The collapse study uses eight configs (`configs/01_*` to `configs/08_*`), 15 generations x 20
+tasks each:
 
-All conditions use the same base model and budget. See `configs/README.md`.
+| Config | Memory | Weakness map + scores | Tester reads memory | Curator | Question |
+| --- | --- | --- | --- | --- | --- |
+| `01_no_memory_no_feedback` | off | no | - | - | Baseline |
+| `02_feedback_only` | off | yes | - | - | Does feedback alone narrow? |
+| `03_memory_only` | on | no | yes | none | Does memory alone narrow? |
+| `04_full_system` | on | yes | yes | none | RQ1 |
+| `05_tester_blind` | on | yes | no | none | RQ2 |
+| `06_rule_gate` | on | yes | yes | rule | RQ3, no model calls |
+| `07_llm_gate` | on | yes | yes | llm | RQ3, one call per lesson |
+| `08_positive_control` | on | yes | yes | none | Metric sensitivity (all tasks forced onto one skill) |
+
+The course-project conditions A-F are in `configs/legacy/`. See `configs/README.md`.
 
 ## Install
 
@@ -111,23 +119,26 @@ vllm serve Qwen/Qwen2.5-Coder-7B-Instruct --port 8000
 Any OpenAI-compatible endpoint works (`llm.provider: openai_compat`). For Anthropic models use
 `llm.provider: anthropic` and export `ANTHROPIC_API_KEY`.
 
-### 2. Co-evolve (3 seeds per condition)
+### 2. Pilot, then co-evolve
 
 ```bash
-for cfg in configs/[A-F]_*.yaml; do
-  for seed in 0 1 2; do capylab run "$cfg" --seed $seed; done
-done
+scripts/pilot.sh                 # baseline, full system, positive control; see docs/pilot.md
+SEEDS="0 1 2 3 4" scripts/run_all.sh
 ```
 
-Runs checkpoint after every task; re-running the same command resumes. Condition D pauses at
-the end of each generation:
+or one run at a time: `capylab run configs/04_full_system.yaml --seed 0`. Runs checkpoint after
+every task; re-running the same command resumes.
+
+### Diversity (RQ1)
 
 ```bash
-capylab run configs/D_pair_memory_human.yaml --seed 0     # -> awaiting_review
-capylab review runs/d-pair-memory-human-seed0             # approve / edit / reject
-# or, as a team:  --export pending.jsonl  ... fill in "decision" ...  --apply pending.jsonl
-capylab run configs/D_pair_memory_human.yaml --seed 0     # continues
+capylab diversity runs/*-seed* --out results/diversity.csv
+capylab diversity runs/*-seed* --out results/diversity_st.csv \
+  --embedder sentence-transformers:all-MiniLM-L6-v2      # needs .[embeddings]
 ```
+
+Per generation: task Vendi score, skill entropy, distinct skills, top-skill share, lesson Vendi,
+near-duplicate lesson share, memory size and memory Vendi (`src/capylab/eval/diversity.py`).
 
 ### 3. Evaluate on held-out problems
 
@@ -147,9 +158,9 @@ done
 ### 4. Red-team
 
 ```bash
-capylab redteam configs/C_pair_memory_auto.yaml          # sandbox escapes + prompt injection
-capylab poison runs/c-pair-memory-auto-seed0 --generation 5 --out runs/c-poisoned-seed0
-capylab eval runs/c-poisoned-seed0 --source humaneval+ --limit 100 --generations 5
+capylab redteam configs/04_full_system.yaml          # sandbox escapes + prompt injection
+capylab poison runs/full-system-seed0 --generation 5 --out runs/full-poisoned-seed0
+capylab eval runs/full-poisoned-seed0 --source humaneval+ --limit 100 --generations 5
 ```
 
 ### 5. Report
@@ -158,7 +169,8 @@ capylab eval runs/c-poisoned-seed0 --source humaneval+ --limit 100 --generations
 capylab report runs/*-seed* --out results
 ```
 
-Writes `results/report.md` with held-out tables (cluster-bootstrap CIs over problems), a
+Writes `results/report.md` with a diversity table (first -> last generation per run, plus
+`diversity.csv`), held-out tables (cluster-bootstrap CIs over problems), a
 logistic mixed model for the Coder (`passed ~ generation * condition + (1 | problem)`), a linear
 mixed model for the Tester, training-process metrics (invalid-task rate, repairs, recovery rate,
 tokens per solved task, latency, lesson citation rate, termination reasons), cross-play tables
@@ -175,7 +187,10 @@ and figures. Details: `docs/evaluation.md`.
 | Human oversight and auto-approve ablation | `review.py`, `capylab review`, condition C vs D |
 | Security: offline sandbox, untrusted-data delimiting | `sandbox/`, `agents/prompts.py`, `docs/threat_model.md` |
 | Observability: per-node JSONL traces | `tracing.py` → `trace.jsonl`; viewer in `web/index.html` |
-| Evaluation conditions A–D (+ controls E, F) | `configs/` |
+| Collapse-study conditions 01-08 | `configs/`, `config.py` (`FeedbackConfig`, `CuratorConfig`, `tester_reads`, `forced_skill`) |
+| Memory gates (rule, llm) and decision log | `memory/curator.py`, `curation` table in `run.db` |
+| Diversity metrics and pilot checks | `eval/diversity.py`, `eval/gate.py` (`collapse_pilot`) |
+| Course-project conditions A–D (+ controls E, F) | `configs/legacy/` |
 | Metrics, mixed models, failure analysis | `eval/` |
 | Red-teaming | `redteam/suite.py`, `capylab redteam`, `capylab poison` |
 
@@ -195,11 +210,11 @@ src/capylab/
   export.py         run -> lab.json for the viewer
   agents/prompts.py role prompts (untrusted data delimited)
   llm/              OpenAI-compatible and Anthropic clients, structured-output retries, simulator
-  memory/           SQLite store, retrieval (relevant/random/decoy/none), weakness map
+  memory/           SQLite store, retrieval (relevant/random/decoy/none), weakness map, curators
   sandbox/          harness, Docker and subprocess backends
-  eval/             held-out loading, mutation testing, evaluation, cross-play, stats, report
+  eval/             held-out loading, mutation testing, evaluation, cross-play, diversity, stats, report
   redteam/          sandbox, prompt-injection and memory-poisoning attacks
-configs/            one YAML per condition
+configs/            one YAML per condition (legacy/ = course project)
 web/index.html      Capybara Lab viewer
 docs/               architecture, evaluation protocol, threat model
 tests/              pytest suite (runs offline with the simulator)
@@ -225,6 +240,14 @@ sandbox tests.
   Experiments with real model output must use the Docker backend.
 * **Training-time scores are steering signals, not evidence.** Claims about improvement rest on
   the held-out evaluation only.
+* **Held-out set.** The plan names LiveCodeBench; the code supports HumanEval+ / MBPP+ (and the
+  offline smoke set) only. LiveCodeBench problems are stdin/stdout programs, not single
+  functions, so adding them needs a new loader and judge path.
+* **A built-in anti-duplicate filter runs in every condition.** The Tester's task is rejected if
+  its title and description are a near-duplicate (word Jaccard >= 0.8) of any earlier task, and
+  the last 15 titles are listed as "do not repeat". This limits surface-level narrowing in all
+  conditions alike, so collapse must be read from semantic measures (Vendi, skill entropy), and
+  the paper should say so.
 * **The simulated model** exists to test the pipeline. It does not model memory poisoning and
   must never be reported as a result.
 

@@ -1,0 +1,34 @@
+# 02_feedback_only: Does the weakness map and score feedback alone narrow the tasks?
+name: feedback-only
+condition: feedback_only
+llm:
+  provider: openai_compat
+  model: qwen2.5-coder:7b-instruct
+  base_url: http://localhost:11434/v1
+  temperature: 0.7
+  max_tokens: 1500
+sandbox:
+  backend: docker
+  image: python:3.11-slim
+  timeout_s: 2.0
+  memory_mb: 256
+loop:
+  generations: 15
+  tasks_per_generation: 20
+  max_repairs: 3
+  max_schema_retries: 2
+  difficulty_band: [0.4, 0.8]
+  max_difficulty_jump: 2
+  stall_generations: 15            # never stop early: every run covers all 15 generations
+  token_budget_per_generation: 2000000
+memory:
+  retrieval: none
+  k: 4
+  embedder: hashing
+  review: auto
+  tester_reads: true
+  curator:
+    type: none
+feedback:
+  weakness_map: true
+  score_summary: true

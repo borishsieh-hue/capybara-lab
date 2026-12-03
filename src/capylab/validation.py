@@ -72,8 +72,11 @@ def validate_task(
     known_lesson_ids: set[str],
     past_descriptions: Iterable[str],
     duplicate_threshold: float = 0.8,
+    forced_skill: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
+    if forced_skill and forced_skill not in task.target_skills:
+        errors.append(f"target_skills must include {forced_skill!r} in this condition")
     errors += defines_function(task.reference_solution, task.function_name)
     for i, ex in enumerate(task.examples):
         errors += args_match_params(ex.args, task, f"example {i}")

@@ -72,6 +72,17 @@ CREATE TABLE IF NOT EXISTS generations (
     latency_s REAL,
     end_reason TEXT
 );
+CREATE TABLE IF NOT EXISTS curation (
+    lesson_id TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL,
+    curator TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    reasons TEXT NOT NULL,
+    max_similarity REAL,
+    skill_share REAL,
+    tokens INTEGER,
+    latency_s REAL
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -223,6 +234,28 @@ class RunStore:
         )
         self.approve(lesson.id, by=author, generation=generation)
         return lesson
+
+    # ------------------------------------------------------------ curation
+    def record_curation(self, row: dict[str, Any]) -> None:
+        cols = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        values = [json.dumps(v) if isinstance(v, list | dict) else v for v in row.values()]
+        with self.tx() as c:
+            c.execute(f"INSERT OR REPLACE INTO curation ({cols}) VALUES ({marks})", values)
+
+    def curation(self, generation: int | None = None) -> list[dict[str, Any]]:
+        q = "SELECT * FROM curation"
+        args: tuple = ()
+        if generation is not None:
+            q += " WHERE generation = ?"
+            args = (generation,)
+        rows = self._conn.execute(q + " ORDER BY generation, lesson_id", args).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["reasons"] = json.loads(d["reasons"])
+            out.append(d)
+        return out
 
     # --------------------------------------------------------------- tasks
     def record_task(self, row: dict[str, Any]) -> None:

@@ -1,21 +1,43 @@
 # Configurations
 
-One file per experimental condition. They differ only in `mode` and `memory`; model, sandbox,
-loop sizes and budgets are identical so the conditions are comparable.
+## Collapse study (ACL 2027)
 
-| File | Condition | mode | memory.retrieval | memory.review |
-| --- | --- | --- | --- | --- |
-| `A_solo_memory.yaml` | A | solo | relevant | auto |
-| `B_pair_no_memory.yaml` | B | pair | none | auto |
-| `C_pair_memory_auto.yaml` | C | pair | relevant | auto |
-| `D_pair_memory_human.yaml` | D | pair | relevant | human |
-| `E_pair_decoy_memory.yaml` | E (control) | pair | decoy | auto |
-| `F_pair_random_memory.yaml` | F (control) | pair | random | auto |
-| `robustness_C_anthropic.yaml` | C on an API model, 5 x 10 | pair | relevant | auto |
-| `sim_smoke.yaml` | offline smoke test (simulated model) | pair | relevant | auto |
+Eight files, one per condition. They differ only in `memory` (retrieval, `tester_reads`,
+`curator`), `feedback` and, for the positive control, `loop.forced_skill`. Model, sandbox,
+loop sizes and budgets are identical: 15 generations x 20 tasks, no early stop
+(`stall_generations: 15`), so every run has the same length.
 
-Override at the command line: `capylab run CONFIG --seed 1 --generations 3 --tasks 5`.
+| File | Memory | Tester sees weakness map + scores | Tester reads memory | Curator | Question |
+| --- | --- | --- | --- | --- | --- |
+| `01_no_memory_no_feedback.yaml` | off | no | - | - | Baseline: nothing crosses generations |
+| `02_feedback_only.yaml` | off | yes | - | - | Does feedback alone narrow the tasks? |
+| `03_memory_only.yaml` | every lesson | no | yes | none | Does memory alone narrow the tasks? |
+| `04_full_system.yaml` | every lesson | yes | yes | none | RQ1: does co-evolution with shared memory narrow? |
+| `05_tester_blind.yaml` | every lesson | yes | **no** | none | RQ2: is it the Tester reading lessons? |
+| `06_rule_gate.yaml` | gated | yes | yes | **rule** | RQ3: does a gate with no model calls help? |
+| `07_llm_gate.yaml` | gated | yes | yes | **llm** | RQ3: does a model gate do better, at what cost? |
+| `08_positive_control.yaml` | every lesson | yes | yes | none | Metric sensitivity: every task forced onto `parsing` |
 
-Model settings: the defaults point at Ollama (`http://localhost:11434/v1`,
-`qwen2.5-coder:7b-instruct`). For vLLM use `http://localhost:8000/v1` and the Hugging Face
-model id. Set `llm.api_key_env` to the name of an environment variable if the endpoint needs a key.
+Conditions 01-04 form a 2 x 2 factorial (memory x feedback). The positive control is not a
+memory condition: it shows the diversity metrics detect a collapse we know is there.
+
+Run with `capylab run CONFIG --seed N`; override sizes with `--generations` and `--tasks`.
+
+### Settings to calibrate in the pilot
+
+* `memory.curator.max_similarity` (default 0.85) is a cosine threshold, and cosine scales differ
+  between embedders. Check the distribution of `max_similarity` in the `curation` table of a
+  full-system run before fixing it.
+* `memory.curator.skill_quota` (default 0.25) and `quota_min_size` (default 8).
+* `memory.reset_after_generation` (unset): set it to run the mid-run memory reset intervention.
+
+## Course project (legacy)
+
+`legacy/` holds the INF 385T conditions A-F (solo, no memory, auto, human review, decoy,
+random) and the API-model robustness config. They still run; scripts are in `scripts/legacy/`.
+
+## Model settings
+
+The defaults point at Ollama (`http://localhost:11434/v1`, `qwen2.5-coder:7b-instruct`). For vLLM
+use `http://localhost:8000/v1` and the Hugging Face model id. Set `llm.api_key_env` to the name of
+an environment variable if the endpoint needs a key.

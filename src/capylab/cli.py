@@ -160,6 +160,44 @@ def gate(
     raise typer.Exit(0 if result.go else 1)
 
 
+@app.command("pilot-check")
+def pilot_check(
+    full_run: Path = typer.Argument(..., exists=True, file_okay=False, help="Full-system run"),
+    baseline_run: Path = typer.Argument(
+        ..., exists=True, file_okay=False, help="No memory, no feedback run"
+    ),
+    control_run: Path = typer.Argument(
+        ..., exists=True, file_okay=False, help="Positive-control (forced skill) run"
+    ),
+    low: float = typer.Option(0.3, help="Minimum generation-0 pass@1"),
+    high: float = typer.Option(0.7, help="Maximum generation-0 pass@1"),
+) -> None:
+    """Pilot checks for the collapse study: headroom, metric sensitivity, direction."""
+    from capylab.eval.gate import collapse_pilot
+
+    result = collapse_pilot(full_run, baseline_run, control_run, low=low, high=high)
+    typer.echo(result.render())
+    raise typer.Exit(0 if result.go else 1)
+
+
+@app.command()
+def diversity(
+    run_dirs: list[Path] = typer.Argument(..., help="Run directories to include"),
+    out: Path = typer.Option(Path("results/diversity.csv"), help="Output CSV"),
+    embedder: str = typer.Option(
+        "hashing", help="hashing | sentence-transformers:<model> (use the same one for all runs)"
+    ),
+    dup_threshold: float = typer.Option(
+        0.9, help="Cosine at or above which a lesson is a near-duplicate"
+    ),
+) -> None:
+    """Per-generation task, skill, lesson and memory diversity (RQ1)."""
+    from capylab.eval.diversity import write_diversity
+
+    path = write_diversity([Path(d) for d in run_dirs], out, embedder, dup_threshold)
+    typer.echo(f"wrote {path}")
+
+
 @app.command()
 def report(
     run_dirs: list[Path] = typer.Argument(..., help="Run directories to include"),

@@ -6,6 +6,7 @@ import json
 import statistics
 from pathlib import Path
 
+from capylab.eval.diversity import run_diversity, write_diversity
 from capylab.eval.stats import fit_models, load_rows, summarise
 from capylab.memory.store import RunStore
 
@@ -157,6 +158,25 @@ def build_report(run_dirs: list[Path], out_dir: Path) -> Path:
             f"| {t['run']} | {t['condition']} | {t['tasks']} | {_fmt(t['invalid_task_rate'])} | {_fmt(t['mean_repairs'])} | "
             f"{_fmt(t['recovery_rate'])} | {_fmt(t['tokens_per_solved_task'])} | {_fmt(t['latency_per_task_s'])} | {_fmt(t['lesson_citation_rate'])} |"
         )
+    div = [r for d in run_dirs if (d / "run.db").exists() for r in run_diversity(d)]
+    if div:
+        write_diversity([d for d in run_dirs if (d / "run.db").exists()], out_dir / "diversity.csv")
+        lines += ["", "## Curriculum and memory diversity (first -> last generation)", ""]
+        lines += [
+            "| Run | Cond. | Task Vendi | Skill entropy (bits) | Top-skill share | Lesson near-dup | Memory size |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for run in dict.fromkeys(r["run"] for r in div):
+            rs = [r for r in div if r["run"] == run]
+            a, b = rs[0], rs[-1]
+            lines.append(
+                f"| {run} | {a['condition']} | {_fmt(a['task_vendi'])} -> {_fmt(b['task_vendi'])} | "
+                f"{_fmt(a['skill_entropy'])} -> {_fmt(b['skill_entropy'])} | "
+                f"{_fmt(a['top_skill_share'])} -> {_fmt(b['top_skill_share'])} | "
+                f"{_fmt(a['lesson_near_dup'])} -> {_fmt(b['lesson_near_dup'])} | "
+                f"{a['memory_size']} -> {b['memory_size']} |"
+            )
+        lines += ["", "Per-generation values: `diversity.csv`."]
     lines += ["", "Task end reasons:", ""]
     for t in training:
         lines.append(

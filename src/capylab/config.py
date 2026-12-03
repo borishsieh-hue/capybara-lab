@@ -67,6 +67,9 @@ class LoopConfig(BaseModel):
     token_budget_per_generation: int = Field(default=2_000_000, ge=1000)
     mastery_threshold: float = 0.8
     mastery_generations: int = 2
+    # Positive control for metric sensitivity: every task must target this skill.
+    # Not a memory condition; it shows the diversity metrics can detect a known collapse.
+    forced_skill: str | None = None
 
     @model_validator(mode="after")
     def _band(self) -> LoopConfig:
@@ -76,6 +79,38 @@ class LoopConfig(BaseModel):
         return self
 
 
+class CuratorType(StrEnum):
+    NONE = "none"  # every proposed lesson is approved (fully automatic memory)
+    RULE = "rule"  # execution evidence + similarity cap + per-skill quota; no model calls
+    LLM = "llm"  # the same model rates generality, novelty and correctness
+
+
+class CuratorConfig(BaseModel):
+    """The gate between reflection and shared memory (RQ3). Applies when review is auto."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: CuratorType = CuratorType.NONE
+    require_evidence: bool = True
+    max_similarity: float = Field(default=0.85, gt=0.0, le=1.0)
+    skill_quota: float = Field(default=0.25, gt=0.0, le=1.0)
+    quota_min_size: int = Field(
+        default=8, ge=1, description="Apply the quota only once memory holds this many lessons"
+    )
+    llm_context: int = Field(
+        default=5, ge=0, le=10, description="Similar lessons shown to the judge"
+    )
+
+
+class FeedbackConfig(BaseModel):
+    """Cross-generation signals other than memory, shown only to the Tester (RQ2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    weakness_map: bool = True
+    score_summary: bool = True
+
+
 class MemoryConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -83,13 +118,22 @@ class MemoryConfig(BaseModel):
     k: int = Field(default=4, ge=1, le=10)
     embedder: str = Field(default="hashing", description="hashing | sentence-transformers:<model>")
     review: ReviewMode = ReviewMode.AUTO
+    tester_reads: bool = Field(
+        default=True, description="False: lessons are still written, but only the Coder reads them"
+    )
+    curator: CuratorConfig = Field(default_factory=CuratorConfig)
+    reset_after_generation: int | None = Field(
+        default=None,
+        ge=1,
+        description="Revoke every lesson approved up to this generation before the next one starts",
+    )
 
 
 class ExperimentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    condition: str = Field(description="A | B | C | D | E (see configs/README.md)")
+    condition: str = Field(description="Condition label (see configs/README.md)")
     mode: AgentMode = AgentMode.PAIR
     seed: int = 0
     output_dir: str = "runs"
@@ -97,6 +141,7 @@ class ExperimentConfig(BaseModel):
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     loop: LoopConfig = Field(default_factory=LoopConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
 
     @property
     def run_dir(self) -> Path:

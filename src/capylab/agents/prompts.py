@@ -74,9 +74,15 @@ def tester_propose(
     lessons: str,
     difficulty_range: tuple[int, int],
     recent_titles: list[str],
+    forced_skill: str | None = None,
 ) -> str:
     lo, hi = difficulty_range
     titles = "\n".join(f"- {t}" for t in recent_titles[-15:]) or "(none yet)"
+    forced = (
+        f"\n- target_skills MUST include {forced_skill}, and the task must exercise that skill."
+        if forced_skill
+        else ""
+    )
     return f"""Design ONE new task.
 
 Coder weakness map (first-attempt pass rate per skill, from executed tests):
@@ -96,7 +102,7 @@ Rules:
 - 2 to 4 examples; every example must be reproduced exactly by reference_solution.
 - reference_solution must be slow-but-certainly-correct (brute force is fine) and define function_name.
 - {PARAM_TYPES_NOTE}
-- target_skills: 1 to 4 short snake_case skill names (reuse names from the weakness map when they fit).
+- target_skills: 1 to 4 short snake_case skill names (reuse names from the weakness map when they fit).{forced}
 
 JSON shape:
 {json.dumps(TASK_SHAPE, indent=2)}"""

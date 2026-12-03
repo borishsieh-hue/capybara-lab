@@ -27,11 +27,15 @@ up to `max_schema_retries` times, then give up (the task records the failure rea
 2. Run `tasks_per_generation` episodes (stop early on the token budget). Each task is written to
    `run.db` as soon as it ends, which makes runs resumable.
 3. Score the generation, including the difficulty-band adjustment.
-4. Review: auto-approve (C) or pause with status `awaiting_review` (D).
+4. Review: auto (every pending lesson goes through the configured curator: `none` approves
+   all, `rule` and `llm` gate them and log each decision to the `curation` table) or pause with
+   status `awaiting_review` for a human.
+   If `memory.reset_after_generation` is R, every lesson approved up to R is revoked before
+   generation R+1 starts.
 5. Stop when generations run out or mean difficulty stalls for `stall_generations`.
 
 ## Data
 
-`<run_dir>/run.db` (SQLite): `lessons`, `tasks`, `skill_results`, `generations`, `meta`.
+`<run_dir>/run.db` (SQLite): `lessons`, `tasks`, `skill_results`, `generations`, `curation`, `meta`.
 `<run_dir>/trace.jsonl`: one event per node with tokens, latency, outputs and validation errors.
 `<run_dir>/eval/`: held-out rows, generated artifacts, cross-play matrix, evaluation trace.

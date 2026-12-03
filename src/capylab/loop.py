@@ -23,9 +23,10 @@ from pathlib import Path
 
 import yaml
 
-from capylab.config import ExperimentConfig, ReviewMode
+from capylab.config import CuratorType, ExperimentConfig, ReviewMode
 from capylab.episode import EpisodeEnv, run_episode
 from capylab.llm.base import LLMClient, make_client
+from capylab.memory.curator import Curator, curate_generation
 from capylab.memory.retrieval import make_embedder
 from capylab.memory.store import RunStore
 from capylab.memory.weakness import build_weakness_map, render_weakness_map, weakness_map_json
@@ -55,6 +56,26 @@ def difficulty_range(
     lo = max(1, min(lo, 10))
     hi = max(lo, min(prev + cfg.loop.max_difficulty_jump, 10))
     return lo, hi
+
+
+FEEDBACK_HIDDEN = "(not available in this condition)"
+
+
+def reset_memory(store: RunStore, after_generation: int) -> list[str]:
+    """Revoke every lesson approved up to ``after_generation``.
+
+    Revoked at ``after_generation`` so ``snapshot(after_generation)`` (the memory used by the
+    next generation and by held-out evaluation of that snapshot) no longer contains them.
+    Idempotent: already-revoked lessons are not approved any more.
+    """
+    ids = [
+        lesson.id
+        for lesson in store.lessons(LessonStatus.APPROVED)
+        if lesson.approved_generation is not None and lesson.approved_generation <= after_generation
+    ]
+    for lesson_id in ids:
+        store.revoke(lesson_id, generation=after_generation)
+    return ids
 
 
 def _summary_text(row: dict | None) -> str:
@@ -97,7 +118,10 @@ def finalize_generation(
     return row
 
 
-def review_auto(store: RunStore, gen: int) -> int:
+def review_auto(store: RunStore, gen: int, curator: Curator | None = None) -> int:
+    """Approve the generation's pending lessons, through the curator if one is configured."""
+    if curator is not None and curator.cfg.type != CuratorType.NONE:
+        return curate_generation(store, gen, curator)["approved"]
     n = 0
     for lesson in store.lessons(LessonStatus.PENDING):
         if lesson.generation == gen:
@@ -133,6 +157,10 @@ def run_experiment(
     store.set_meta("condition", cfg.condition)
     store.set_meta("mode", cfg.mode.value)
     store.set_meta("retrieval", cfg.memory.retrieval.value)
+    store.set_meta("curator", cfg.memory.curator.type.value)
+    store.set_meta("tester_reads", cfg.memory.tester_reads)
+    store.set_meta("feedback", cfg.feedback.model_dump())
+    curator = Curator(cfg.memory.curator, embedder, client=client, llm_cfg=cfg, tracer=tracer)
 
     end_reason = "max_generations"
     completed = 0
@@ -149,7 +177,7 @@ def run_experiment(
                     _mark(store, gen, "awaiting_review")
                     return RunOutcome(run_dir, "awaiting_review", "awaiting_review", completed)
                 if cfg.memory.review == ReviewMode.AUTO:
-                    review_auto(store, gen)
+                    review_auto(store, gen, curator)
                 _mark(store, gen, "complete")
                 completed = gen
                 if _stalled(store, cfg.loop.stall_generations):
@@ -167,6 +195,11 @@ def run_experiment(
             )
             meter = TokenMeter()
             tracer.meter = meter
+            reset = cfg.memory.reset_after_generation
+            if reset is not None and gen == reset + 1:
+                revoked = reset_memory(store, reset)
+                tracer.bind(generation=gen)
+                tracer.event("memory_reset", after_generation=reset, revoked=revoked)
             env = EpisodeEnv(
                 cfg=cfg,
                 client=client,
@@ -177,8 +210,12 @@ def run_experiment(
                 rng=rng,
                 generation=gen,
                 memory=store.snapshot(gen - 1) if cfg.uses_memory else [],
-                weakness_map=render_weakness_map(wmap),
-                last_generation=_summary_text(prev),
+                weakness_map=(
+                    render_weakness_map(wmap) if cfg.feedback.weakness_map else FEEDBACK_HIDDEN
+                ),
+                last_generation=(
+                    _summary_text(prev) if cfg.feedback.score_summary else FEEDBACK_HIDDEN
+                ),
                 difficulty_range=difficulty_range(
                     prev_diff, prev["coder_first_pass_rate"] if prev else None, cfg
                 ),
@@ -205,7 +242,7 @@ def run_experiment(
             tracer.event("generation_end", **row)
 
             if cfg.memory.review == ReviewMode.AUTO:
-                review_auto(store, gen)
+                review_auto(store, gen, curator)
             elif any(lesson.generation == gen for lesson in store.lessons(LessonStatus.PENDING)):
                 _mark(store, gen, "awaiting_review")
                 return RunOutcome(run_dir, "awaiting_review", "awaiting_review", completed)
