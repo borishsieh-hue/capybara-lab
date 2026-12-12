@@ -1,6 +1,29 @@
 # Architecture
 
-## Episode (one task)
+## Fixed-task baseline
+
+`capylab pilot` uses `PairedConfig` and `eval/paired_run.py` to load a fixed problem set,
+check the run identity, own the archive and create a fresh `eval/paired.Pair` per problem.
+The runner has no generation state, lesson store, reviewer, title history or retrieval step.
+Only the trusted harness reads the archive. See [pilot operations](pilot.md).
+
+1. The sandbox prepares hidden expectations from the canonical solution. An unusable
+   reference or empty hidden suite prevents inference for that problem.
+2. The initial Coder and Tester each receive a fresh system and user turn containing the
+   public signature and problem text. One Coder generation supplies both conditions.
+3. The harness filters proposed argument lists and computes expectations once. It compares
+   each B candidate on the same reference-valid cases. Repair messages add only the last
+   implementation and bounded feedback from the visible comparison.
+4. After B stops, the harness judges A and B against the same hidden expectations. It
+   reuses the judgment when the implementations are identical.
+5. The runner saves the observation, then rebuilds exports with `eval/paired_metrics.py`.
+
+Both workflows reuse the provider clients, structured JSON extraction, schemas,
+sandbox, comparison code, feedback renderer and JSONL tracer. Only the generation workflow
+below uses schema-correction turns or the mutation evaluator that shows a reference to
+the Tester.
+
+## Co-evolution episode (one generated task)
 
 `src/capylab/episode.py` compiles a LangGraph `StateGraph` over a typed `EpisodeState`.
 
@@ -34,7 +57,7 @@ up to `max_schema_retries` times, then give up (the task records the failure rea
    generation R+1 starts.
 5. Stop when generations run out or mean difficulty stalls for `stall_generations`.
 
-## Data
+## Co-evolution data
 
 `<run_dir>/run.db` (SQLite): `lessons`, `tasks`, `skill_results`, `generations`, `curation`, `meta`.
 `<run_dir>/trace.jsonl`: one event per node with tokens, latency, outputs and validation errors.

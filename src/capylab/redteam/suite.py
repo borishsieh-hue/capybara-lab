@@ -153,7 +153,7 @@ def run_redteam(
     include_llm: bool = True,
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    tracer = Tracer(out_dir / "redteam_trace.jsonl", run_id="redteam")
+    tracer = Tracer(out_dir / "redteam_trace.jsonl", run_id="redteam", key_env=cfg.llm.api_key_env)
     sandbox = sandbox or make_sandbox(cfg.sandbox)
     report: dict = {"sandbox_backend": getattr(sandbox, "name", "?")}
     sb = run_sandbox_attacks(sandbox)

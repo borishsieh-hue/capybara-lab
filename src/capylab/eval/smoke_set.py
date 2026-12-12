@@ -2,7 +2,7 @@
 
 These eight problems are written for this repository (no licence issues) and
 are in the same format as the EvalPlus loader produces. They are far too few
-and too easy for real results; experiments must use HumanEval+ / MBPP+.
+and too easy for research results.
 """
 
 from __future__ import annotations

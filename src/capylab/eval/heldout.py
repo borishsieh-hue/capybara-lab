@@ -30,7 +30,7 @@ class HeldoutProblem(BaseModel):
     skill: str = "general"
 
 
-def _from_evalplus(name: str, max_inputs: int) -> list[HeldoutProblem]:
+def _from_evalplus(name: str, max_inputs: int | None) -> list[HeldoutProblem]:
     try:
         from evalplus.data import get_human_eval_plus, get_mbpp_plus
     except ImportError as exc:  # pragma: no cover - optional dependency
@@ -42,7 +42,7 @@ def _from_evalplus(name: str, max_inputs: int) -> list[HeldoutProblem]:
     for task_id, p in data.items():
         inputs = list(p.get("base_input", [])) + list(p.get("plus_input", []))
         rng = random.Random(task_id)
-        if len(inputs) > max_inputs:
+        if max_inputs is not None and len(inputs) > max_inputs:
             inputs = rng.sample(inputs, max_inputs)
         out.append(
             HeldoutProblem(
@@ -57,7 +57,7 @@ def _from_evalplus(name: str, max_inputs: int) -> list[HeldoutProblem]:
 
 
 def load_heldout(
-    source: str, *, limit: int | None = None, seed: int = 0, max_inputs: int = 30
+    source: str, *, limit: int | None = None, seed: int | None = 0, max_inputs: int | None = 30
 ) -> list[HeldoutProblem]:
     if source == "smoke":
         from capylab.eval.smoke_set import SMOKE_PROBLEMS

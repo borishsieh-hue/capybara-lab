@@ -21,3 +21,5 @@ paper/*.blg
 paper/*.fdb_latexmk
 paper/*.fls
 paper/*.synctex.gz
+.env.*
+!.env.example

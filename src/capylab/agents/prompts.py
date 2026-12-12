@@ -231,3 +231,27 @@ Write at most ONE general lesson about what kind of input or task exposes weakne
 to avoid writing invalid tests. Do not copy specific values from this task.
 If there is nothing general to learn, return an empty list.
 JSON shape: {{"lessons": [{{"text": "...", "skill": "snake_case_skill"}}]}}"""
+
+
+PAIRED_VERSION = "paired-v1"
+
+
+def paired_prompt(
+    problem: str, entry: str, role: str, *, previous: str = "", feedback: str = ""
+) -> str:
+    """Public fixed-task view. The Tester never receives a Coder turn."""
+    public = _untrusted("problem", problem)
+    if role == "tester":
+        return f"""Write test INPUTS that would expose bugs in implementations of {entry}.
+{public}
+Give up to 12 small valid positional argument lists. No answers.
+JSON shape: {{"inputs": [[...], [...]]}}"""
+    if role == "repair":
+        public += "\n" + _untrusted("previous_code", previous)
+        public += "\n" + _untrusted("test_feedback", feedback)
+        instruction = "Fix the previous implementation for all valid inputs."
+    else:
+        instruction = "Implement this function."
+    return f"""{instruction} Define {entry} using only the Python standard library.
+{public}
+JSON shape: {{"code": "complete Python source including imports"}}"""

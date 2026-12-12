@@ -1,5 +1,15 @@
 # Threat model and security boundaries
 
+## Paired pilot
+
+Only the built-in simulator on bundled smoke fixtures may use the development subprocess
+backend. Darwin rejects the address-space limit, so the fixture backend skips that limit
+there. Docker isolation and memory limits still apply to all live paired runs.
+Keep provider secrets in the environment. The paired archive omits HTTP headers and
+provider error bodies and scrubs configured key values. It still contains private hidden
+cases and executable model output. Keep it outside version control and agent access.
+Paid calls require explicit authorization per invocation. Cost estimates do not limit spend.
+
 ## Assets
 
 * The host machine running experiments.

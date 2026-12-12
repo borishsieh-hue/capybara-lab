@@ -1,5 +1,43 @@
 # Evaluation protocol
 
+## Paired A/B pilot
+
+Use the [fixed-task protocol](pilot.md). The common denominator is the number of complete
+pairs. An unusable model solution fails its attempt. Preparation failures, infrastructure
+failures and missing observations are separate counts. All undefined rates are JSON null.
+
+| Field | Definition |
+| --- | --- |
+| `pass_at_1` | Fraction of initial solutions passing every selected hidden case |
+| `final_success` | Fraction of terminal B solutions passing every selected hidden case |
+| `change_pp` | 100 times final success minus 100 times initial success |
+| `recovery_rate` | Recovered problems divided by initial failures |
+| `regression_rate` | Regressions divided by initial successes |
+| `validity_rate` | Usable cases divided by all proposed cases |
+| `nonempty_rate` | Fraction of pairs with a usable generated suite |
+| `detection_rate` | Initial hidden failures flagged by the visible suite divided by initial failures |
+| `apparent_false_alarm_rate` | Initial hidden successes flagged by the visible suite divided by initial successes |
+
+A and B measure the combined effect of testing and additional attempts. Adaptive repair
+success differs from pass@k. Hidden cases can miss bugs. Inspect discrepancies before
+attributing errors to the Tester. The harness considers up to twelve generated argument
+lists, skips duplicates and oversized or malformed cases, checks available public arity
+and supported type hints, and discards reference failures. These checks cannot establish
+every semantic precondition.
+
+The initial call contributes to both standalone estimates. Actual call usage includes it
+once, along with all Tester and repair attempts, including usage on failed tasks. Each
+estimate multiplies input and output token counts by the respective optional rates.
+Unknown usage or prices propagate to unknown estimates. Provider billing is independent.
+Report selected inputs and sampling explicitly. These engineering evaluations use a
+reference comparison and do not certify official full-suite scores.
+
+## Co-evolution and historical course evaluation
+
+The following protocol applies to generation runs only. Its A–F labels refer to
+`configs/legacy/`. The current numbered collapse conditions are in
+[configs](../configs/README.md).
+
 The claim "the agents co-evolved" must survive three objections: the agents only got better at
 their own tasks (circularity), the gain came from a longer prompt rather than useful lessons
 (length), and only one side improved (not mutual). The protocol answers each.

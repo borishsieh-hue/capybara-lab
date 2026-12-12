@@ -250,6 +250,15 @@ class SimulatedLLM:
 
     # ------------------------------------------------------------------ roles
     def _respond(self, user: str, full: str, seed: int | None) -> str:
+        # Exercise a visible failure and a repair on the bundled fixed-task smoke set.
+        if user.startswith(
+            "Write test INPUTS that would expose bugs in implementations of average."
+        ):
+            return json.dumps({"inputs": HELDOUT_TYPICAL["average"] + HELDOUT_EDGE["average"]})
+        if user.startswith("Fix the previous implementation for all valid inputs. Define average "):
+            return json.dumps(
+                {"code": "def average(nums): return sum(nums) / len(nums) if nums else 0."}
+            )
         if user.startswith("Your reply was rejected"):
             # answer the original request again (it is still in the conversation) with a new seed
             return self._respond(full, full, (seed or 0) + 1)

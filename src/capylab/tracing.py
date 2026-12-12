@@ -3,11 +3,44 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+_CREDENTIAL = re.compile(
+    r"^(?:authorization|proxy-authorization|x-api-key|api[_-]?key|password|secret|"
+    r"access_token|refresh_token|token|cookie|set-cookie|headers)$",
+    re.I,
+)
+
+
+def sanitize(value: Any, key_env: str | None = None) -> Any:
+    """Scrub structured secrets and configured key values, including echoed prompts."""
+    keys = {os.getenv(name) for name in ("DEEPINFRA_API_KEY", "ANTHROPIC_API_KEY", key_env) if name}
+
+    def clean(item):
+        if isinstance(item, dict):
+            return {
+                k: "[REDACTED]" if _CREDENTIAL.fullmatch(str(k)) else clean(v)
+                for k, v in item.items()
+            }
+        if isinstance(item, list | tuple):
+            return [clean(v) for v in item]
+        if isinstance(item, str):
+            for key in keys:
+                if key:
+                    item = item.replace(key, "[REDACTED]")
+                    escaped = json.dumps(key)[1:-1]
+                    if escaped != key:
+                        item = item.replace(escaped, "[REDACTED]")
+            return re.sub(r"(?i)Bearer [A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", item)
+        return item
+
+    return clean(value)
 
 
 @dataclass
@@ -34,6 +67,7 @@ class Tracer:
     run_id: str
     context: dict[str, Any] = field(default_factory=dict)
     meter: TokenMeter = field(default_factory=TokenMeter)
+    key_env: str | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __post_init__(self) -> None:
@@ -51,6 +85,7 @@ class Tracer:
             "node": node,
             **payload,
         }
+        record = sanitize(record, self.key_env)
         if self.path is not None:
             line = json.dumps(record, default=str, ensure_ascii=False)
             with self._lock, self.path.open("a", encoding="utf-8") as f:

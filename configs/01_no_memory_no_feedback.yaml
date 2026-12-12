@@ -1,10 +1,7 @@
-# 01_no_memory_no_feedback: Baseline: nothing passes between generations
+# Collapse baseline. Duplicate filtering still uses earlier task titles.
 name: no-memory-no-feedback
 condition: no_memory_no_feedback
 llm:
-  provider: openai_compat
-  model: qwen2.5-coder:7b-instruct
-  base_url: http://localhost:11434/v1
   temperature: 0.7
   max_tokens: 1500
 sandbox:

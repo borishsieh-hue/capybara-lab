@@ -12,7 +12,12 @@ import typer
 warnings.filterwarnings("ignore", module="langgraph")
 warnings.filterwarnings("ignore", message=".*allowed_objects.*")
 
-app = typer.Typer(add_completion=False, no_args_is_help=True, help="Capybara Co-Evolution Lab")
+app = typer.Typer(
+    pretty_exceptions_show_locals=False,
+    add_completion=False,
+    no_args_is_help=True,
+    help="Capybara Co-Evolution Lab",
+)
 
 
 def _gens(spec: str) -> list[int]:
@@ -20,8 +25,62 @@ def _gens(spec: str) -> list[int]:
 
 
 @app.command()
+def pilot(
+    config: Path | None = typer.Option(None, exists=True, dir_okay=False, help="Paired YAML"),
+    out: Path | None = typer.Option(None, help="Private run directory"),
+    mock: bool = typer.Option(False, help="Force the built-in offline simulator"),
+    dry_run: bool = typer.Option(False, help="Validate settings without loading data or clients"),
+    resume: bool = typer.Option(False, help="Continue a matching checkpoint"),
+    allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+) -> None:
+    """Fixed-problem Coder-only and Coder + Tester baseline."""
+    import subprocess
+
+    import yaml
+    from pydantic import ValidationError
+
+    from capylab.config import PairedConfig
+    from capylab.eval.paired_run import run_paired
+    from capylab.llm.base import LLMError
+
+    try:
+        data = yaml.safe_load(config.read_text(encoding="utf-8")) if config else {}
+        if mock:
+            if not isinstance(data, dict):
+                raise ValueError("Expected a YAML mapping")
+            data["llm"] = {"provider": "mock"}
+            if data.get("source", "smoke") == "smoke":
+                data["sandbox"] = {"backend": "subprocess"}
+        cfg = PairedConfig.model_validate(data)
+        if dry_run:
+            typer.echo(
+                f"Dry run: {cfg.llm.provider}, {cfg.sandbox.backend}, "
+                f"up to {cfg.max_repairs} repairs. No calls or writes."
+            )
+            return
+        if out is None:
+            raise typer.BadParameter("Provide --out or use --dry-run")
+        summary = run_paired(cfg, out, resume=resume, allow_paid=allow_paid)
+    except (yaml.YAMLError, ValidationError) as exc:
+        raise typer.BadParameter(
+            "Invalid pilot configuration or benchmark. See docs/pilot.md"
+        ) from exc
+    except (OSError, subprocess.SubprocessError, ValueError, LLMError, RuntimeError) as exc:
+        raise typer.BadParameter(
+            str(exc)
+            if isinstance(exc, (LLMError, ValueError))
+            else f"{type(exc).__name__}: check output directory, data and sandbox"
+        ) from None
+    typer.echo(json.dumps(summary, sort_keys=True))
+    if summary["infrastructure_failures"] or summary["missing"]:
+        raise typer.Exit(1)
+
+
+@app.command()
 def run(
     config: Path = typer.Argument(..., exists=True, help="Experiment YAML (configs/*.yaml)"),
+    model: str | None = typer.Option(None, help="Override llm.model"),
+    name_prefix: str = typer.Option("", help="Prefix the run name"),
     seed: int | None = typer.Option(None, help="Override the seed"),
     generations: int | None = typer.Option(None, help="Override loop.generations"),
     tasks: int | None = typer.Option(None, help="Override loop.tasks_per_generation"),
@@ -35,8 +94,9 @@ def run(
         config,
         seed=seed,
         output_dir=output_dir,
-        **{"loop.generations": generations, "loop.tasks_per_generation": tasks},
+        **{"llm.model": model, "loop.generations": generations, "loop.tasks_per_generation": tasks},
     )
+    cfg.name = name_prefix + cfg.name
     outcome = run_experiment(cfg)
     typer.echo(
         f"{outcome.status}: {outcome.end_reason}; generations completed: {outcome.generations_completed}; run dir: {outcome.run_dir}"

@@ -42,7 +42,9 @@ class SubprocessSandbox:
 
             os.setsid()
             resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
-            resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
+            # Darwin rejects RLIMIT_AS on current macOS. Fixtures only.
+            if sys.platform != "darwin":
+                resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
             resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, 1 << 20))
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
@@ -123,7 +125,7 @@ class DockerSandbox:
         if res.fatal_error:
             if proc.returncode == 137:
                 res.fatal_error += " (container killed: likely out of memory)"
-            elif proc.returncode == 125:
+            elif proc.returncode in (125, 126, 127):
                 res.fatal_error = (
                     f"docker failed to start the container: {proc.stderr.strip()[:300]}"
                 )
