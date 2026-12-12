@@ -27,8 +27,16 @@ _TYPE_CHECKS: dict[str, Any] = {
         and all(isinstance(x, int | float) and not isinstance(x, bool) for x in v)
     ),
     "list[str]": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v),
+    "list": lambda v: isinstance(v, list),
     "dict": lambda v: isinstance(v, dict),
 }
+
+
+def matches_type(value: Any, annotation: str) -> bool:
+    """Check known public parameter hints without evaluating Python annotations."""
+    check = _TYPE_CHECKS.get(annotation.lower().removeprefix("typing."))
+    return check is None or check(value)
+
 
 _WORD = re.compile(r"[a-z0-9]+")
 

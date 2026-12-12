@@ -1,45 +1,85 @@
-# Step 1: pilot (collapse study)
+# Paired baseline pilot
 
-Goal: before spending compute on 8 conditions x several seeds x 15 generations, check that
-(1) the model has headroom on held-out problems, (2) the diversity metrics can see a collapse
-we know is there, and (3) which way the full system moves.
+See [the architecture](architecture.md) for the design. Each fixed problem
+produces two observations from a single initial Coder response. A keeps that response.
+B tests it and can repair it up to three times. Neither role has reusable memory.
 
-Narrowing, no change and widening are all publishable results, so direction is reported, not
-gated. What must pass is headroom and sensitivity: without them a null result means nothing.
+## Offline checks
 
-## Setup (once)
-
-```bash
-brew install ollama            # or https://ollama.com/download
-ollama serve                   # leave running in its own terminal
-ollama pull qwen2.5-coder:7b-instruct
-docker pull python:3.11-slim   # Docker Desktop must be running
-cd capybara-lab
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,analysis,heldout]"
-make check                     # lint + tests, should pass
-```
-
-## Run
+From the repository root, activate a Python 3.11+ environment with the project installed.
 
 ```bash
-scripts/pilot.sh               # 01 baseline, 04 full system, 08 positive control; 5 gens x 10 tasks
+python -m pip install -e '.[dev,analysis]'
+scripts/pilot.sh --config configs/paired.yaml --dry-run
+scripts/pilot.sh --mock --out runs/paired-smoke
+scripts/pilot.sh --mock --out runs/paired-smoke --resume
+pytest -m 'not docker'
 ```
 
-## Read the result
+The shell entry point forwards options to `capylab pilot`. A dry run validates the YAML
+without loading a dataset, opening a client, starting Docker or writing artifacts. It does
+not verify model availability or credentials. The built-in simulator and smoke problems use
+trusted fixtures with the development subprocess backend when you pass `--mock`. The
+figures from this check have no research interpretation.
 
-| Check | Passes when | If it fails |
-| --- | --- | --- |
-| headroom | generation-0 held-out pass@1 of the full system is 0.30-0.70 | too high: smaller model or harder benchmark; too low: check traces for schema failures |
-| sensitivity | the positive control's top skill takes >= 80% of skill mentions and its skill entropy is below the baseline's | the Tester ignores the forced skill (read propose traces) or the metric is broken |
-| direction (info) | always | read the slopes of task Vendi and skill entropy for the full system vs the baseline |
+## External configuration
 
-Also calibrate the rule gate: run `configs/06_rule_gate.yaml` for 2 generations and look at the
-`max_similarity` values in the `curation` table of `run.db`. Pick `max_similarity` so that
-obvious paraphrases are rejected and distinct lessons are not.
+Copy [the template](../configs/paired.yaml) to a private path. Options are validated
+by `PairedConfig`. Unknown keys, including generation and memory settings, are errors.
 
-One seed and a few generations only show direction. Do not report pilot numbers in the paper.
+| Key | Interpretation |
+| --- | --- |
+| `source` | `smoke`, `jsonl:<path>`, `humaneval+` or `mbpp+`. EvalPlus requires the heldout extra and can download data. Mock mode accepts only smoke or local JSONL. |
+| `limit`, `seed` | Optional problem sampling without replacement. A limit requires an explicit seed. The same seed is passed to OpenAI-compatible generation when provided. |
+| `max_inputs` | Optional EvalPlus input cap. The loader samples deterministically by task ID. With no cap, the paired runner requests all available inputs. |
+| `llm` | Explicit checkpoint in `model` for live use. See [provider settings](../configs/README.md). Both roles use the same client. |
+| `rates` | Optional pair of input and output USD rates per million tokens. Estimates only. No price lookup or spending cap. |
+| `max_repairs` | From zero through three. Defaults to three. |
+| `sandbox` | Docker for all live use and external data. Supply a locally available image. The runner records and uses its inspected ID. |
 
-## Send back
+JSONL uses one `HeldoutProblem` per line with unique `task_id`, public `prompt`
+(including signature and public examples), `entry_point`, complete `canonical_solution`
+and hidden `inputs` as positional argument lists. Keep pilot, practice and final evaluation
+splits disjoint, including language variants. Multi-LCB and frozen-memory evaluation are deferred.
 
-`runs/pilot/report/report.md` and, if possible, a zip of `runs/pilot` (it contains the traces).
+## Live execution safeguards
+
+The default endpoint is `https://api.deepinfra.com/v1/openai`. Set `DEEPINFRA_API_KEY`
+in the process environment using your secret manager or a private, ignored environment file.
+[.env.example](../.env.example) lists names only. The CLI does not load files automatically.
+Keep credentials out of URLs, YAML, shell arguments, prompts and datasets.
+
+Use `--config PATH --out DIRECTORY` with a fresh directory. Live execution also requires
+`--allow-paid` on every invocation, including resume. There is no automatic inference on
+startup. Review the manifest settings, source, call allowance and provider prices before
+authorizing use. A missing limit can select an entire benchmark. Each evaluable problem
+can incur one initial call, one Tester call and up to three repairs. No schema or transport
+retries are implicit.
+
+## Archive and resume
+
+Keep the output directory private. It contains selected hidden inputs, model responses
+and executable code. Never run archived code on the host.
+
+| File | Contents |
+| --- | --- |
+| `manifest.json` | Start time, effective configuration, prompt version, package source hash, environment versions, Docker image ID, task hashes and selected hidden inputs |
+| `trace.jsonl` | Empty memory snapshots, normalized requests, provider responses, call IDs within each task, visible rounds, sandbox outcomes and stopping reasons |
+| `tasks.json` | Atomic task checkpoint with original and terminal code, outcomes, stage times and per-call usage |
+| `tasks.csv` | Flat task outcomes and usage, including separate A, B and actual totals |
+| `summary.json` | [Paired metrics](evaluation.md), failure counts, timings and estimated spend |
+
+Repeat the command with `--resume` and identical settings. A file lock prevents concurrent
+writers. The runner checks the manifest and ordered task IDs before continuing. Infrastructure
+failure stops the run after checkpointing. Resume skips recorded failures and continues at
+the next task. A task interrupted mid-call becomes a missing observation. The runner recovers
+logged usage and never reissues a potentially paid request. Missing usage makes the affected
+totals unknown. Inspect incomplete runs before analysis.
+
+## Separate collapse study
+
+`scripts/pilot_collapse.sh` retains the generated-task pilot for configs 01, 04 and 08,
+the full-system held-out check, exports, report and `pilot-check`. It requires an explicit
+`MODEL`, `ALLOW_PAID=1`, provider credentials, Docker and the analysis and heldout extras.
+Its headroom, positive-control sensitivity and diversity checks concern co-evolution.
+The legacy course labels and numbered configs have different meanings from A and B here.

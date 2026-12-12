@@ -1,0 +1,66 @@
+"""Paired observations and call accounting, including incomplete tasks."""
+
+from __future__ import annotations
+
+from collections import Counter
+
+
+def _rate(n: int, d: int) -> float | None:
+    return n / d if d else None
+
+
+def usage(calls: list[dict]) -> dict:
+    """A is a subset of B. Actual spending counts each attempted call once."""
+    result = {}
+    for group in ("initial", "tester", "repair", "A", "B", "actual"):
+        role = "initial" if group == "A" else group
+        subset = [c for c in calls if role in ("actual", "B") or c["role"] == role]
+        result[f"{group}_calls"] = len(subset)
+        for field in ("input_tokens", "output_tokens", "api_s", "usd_est"):
+            values = [c[field] for c in subset]
+            result[f"{group}_{field}"] = None if None in values else sum(values)
+    return result
+
+
+def summarize(rows: list[dict], planned: int) -> dict:
+    status = Counter(r["status"] for r in rows)
+    pairs = [r for r in rows if r["status"] == "complete"]
+    n = len(pairs)
+    first = sum(r["A"] for r in pairs)
+    final = sum(r["B"] for r in pairs)
+    recovered = sum(not r["A"] and r["B"] for r in pairs)
+    regressed = sum(r["A"] and not r["B"] for r in pairs)
+    generated = sum(r["generated"] for r in pairs)
+    valid = sum(r["valid"] for r in pairs)
+    nonempty = sum(bool(r["valid"]) for r in pairs)
+    detections = sum(r["detected"] and not r["A"] for r in pairs)
+    alarms = sum(r["detected"] and r["A"] for r in pairs)
+    return dict(
+        planned=planned,
+        evaluable=n,
+        remaining=planned - len(rows),
+        preparation_failures=status["preparation_failure"],
+        infrastructure_failures=status["infrastructure_failure"],
+        missing=planned - len(rows) + status["interrupted"],
+        initial_successes=first,
+        final_successes=final,
+        pass_at_1=_rate(first, n),
+        final_success=_rate(final, n),
+        change_pp=_rate(100 * (final - first), n),
+        recovered=recovered,
+        regressed=regressed,
+        recovery_rate=_rate(recovered, n - first),
+        regression_rate=_rate(regressed, first),
+        generated=generated,
+        valid=valid,
+        validity_rate=_rate(valid, generated),
+        nonempty_suites=nonempty,
+        nonempty_rate=_rate(nonempty, n),
+        detections=detections,
+        detection_rate=_rate(detections, n - first),
+        apparent_false_alarms=alarms,
+        apparent_false_alarm_rate=_rate(alarms, first),
+        wall_s=sum(r["wall_s"] for r in rows),
+        sandbox_s=sum(sum(r["sandbox_s"].values()) for r in rows),
+        **usage([c for r in rows for c in r["calls"]]),
+    )

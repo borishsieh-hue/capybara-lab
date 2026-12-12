@@ -141,6 +141,7 @@ def _stalled(store: RunStore, window: int) -> bool:
 def run_experiment(
     cfg: ExperimentConfig, *, client: LLMClient | None = None, sandbox: Sandbox | None = None
 ) -> RunOutcome:
+    client = client or make_client(cfg.llm)
     run_dir = cfg.run_dir
     run_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = run_dir / "config.yaml"
@@ -150,8 +151,7 @@ def run_experiment(
         )
 
     store = RunStore(run_dir / "run.db")
-    tracer = Tracer(run_dir / "trace.jsonl", run_id=run_dir.name)
-    client = client or make_client(cfg.llm)
+    tracer = Tracer(run_dir / "trace.jsonl", run_id=run_dir.name, key_env=cfg.llm.api_key_env)
     sandbox = sandbox or make_sandbox(cfg.sandbox)
     embedder = make_embedder(cfg.memory.embedder)
     store.set_meta("condition", cfg.condition)

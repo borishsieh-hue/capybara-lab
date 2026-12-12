@@ -2,9 +2,6 @@
 name: memory-only
 condition: memory_only
 llm:
-  provider: openai_compat
-  model: qwen2.5-coder:7b-instruct
-  base_url: http://localhost:11434/v1
   temperature: 0.7
   max_tokens: 1500
 sandbox:

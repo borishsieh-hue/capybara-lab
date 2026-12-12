@@ -1,0 +1,5 @@
+# Fixed-task A/B. Set llm.model in a separate run configuration for live use.
+source: smoke
+llm: {}
+sandbox:
+  backend: docker

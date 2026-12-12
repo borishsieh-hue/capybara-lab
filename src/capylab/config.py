@@ -1,47 +1,87 @@
 """Experiment configuration.
 
-One YAML file per experimental condition lives in ``configs/``. Every field
-has a default so a config only states what differs from the baseline.
+The paired baseline and generation loop share provider and sandbox settings.
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+from capylab.tracing import sanitize
 
 
 class AgentMode(StrEnum):
     PAIR = "pair"  # separate Coder and Tester
-    SOLO = "solo"  # one agent proposes, codes and tests itself (condition A)
+    SOLO = "solo"  # one agent proposes, codes and tests itself (legacy condition A)
 
 
 class RetrievalMode(StrEnum):
     RELEVANT = "relevant"  # top-k by similarity (the real system)
     RANDOM = "random"  # k approved lessons chosen at random (relevance control)
     DECOY = "decoy"  # k length-matched irrelevant texts (prompt-length control)
-    NONE = "none"  # no memory (condition B)
+    NONE = "none"  # no memory (legacy condition B)
 
 
 class ReviewMode(StrEnum):
-    AUTO = "auto"  # every proposed lesson is approved (condition C)
-    HUMAN = "human"  # run pauses until a person reviews (condition D)
+    AUTO = "auto"  # every proposed lesson is approved (legacy condition C)
+    HUMAN = "human"  # run pauses until a person reviews (legacy condition D)
+
+
+DEEPINFRA_URL = "https://api.deepinfra.com/v1/openai"
 
 
 class LLMConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, allow_inf_nan=False)
 
-    provider: str = Field(default="openai_compat", description="openai_compat | anthropic | mock")
-    model: str = "qwen2.5-coder:7b-instruct"
-    base_url: str = "http://localhost:11434/v1"
-    api_key_env: str | None = None
+    provider: Literal["openai_compat", "anthropic", "mock"] = "openai_compat"
+    model: str | None = Field(None, min_length=1)
+    base_url: str = DEEPINFRA_URL
+    api_key_env: str | None = Field(None, pattern=r"^[A-Za-z_][A-Za-z_0-9]*$")
     temperature: float = 0.7
-    max_tokens: int = 1500
-    timeout_s: float = 120.0
-    # For provider=mock: path to a scripted-responses file (tests and demos).
+    max_tokens: int = Field(1500, gt=0)
+    timeout_s: float = Field(120.0, gt=0)
+    json_mode: bool = True
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
     mock_script: str | None = None
+
+    @model_validator(mode="after")
+    def _provider_settings(self) -> LLMConfig:
+        if self.provider == "openai_compat":
+            url = urlsplit(self.base_url)
+            if (
+                url.scheme not in ("http", "https")
+                or not url.hostname
+                or url.username is not None
+                or url.query
+                or url.fragment
+            ):
+                raise ValueError("provide an endpoint without credentials, query or fragment")
+            if self.base_url.rstrip("/") == DEEPINFRA_URL:
+                self.api_key_env = self.api_key_env or "DEEPINFRA_API_KEY"
+        elif self.provider == "anthropic":
+            self.api_key_env = self.api_key_env or "ANTHROPIC_API_KEY"
+        allowed = {
+            "reasoning_effort",
+            "reasoning",
+            "chat_template_kwargs",
+            "top_p",
+            "top_k",
+            "frequency_penalty",
+            "presence_penalty",
+            "stop",
+            "thinking",
+        }
+        if sanitize(self.parameters, self.api_key_env) != self.parameters:
+            raise ValueError("credentials are not permitted in model parameters")
+        if self.parameters.keys() - allowed:
+            raise ValueError("unsupported model parameter")
+        return self
 
 
 class SandboxConfig(BaseModel):
@@ -52,6 +92,40 @@ class SandboxConfig(BaseModel):
     timeout_s: float = 2.0
     memory_mb: int = 256
     max_output_bytes: int = 200_000
+
+
+class PairedConfig(BaseModel):
+    """Independent of the generation loop and all memory controls."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, allow_inf_nan=False)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
+    source: str = "smoke"
+    limit: int | None = Field(None, gt=0)
+    seed: int | None = None
+    max_inputs: int | None = Field(None, gt=0)
+    max_repairs: int = Field(3, ge=0, le=3)
+    # Input and output USD per million tokens, supplied together or left unknown.
+    rates: tuple[float, float] | None = None
+
+    @model_validator(mode="after")
+    def _validate_pilot(self) -> PairedConfig:
+        if self.source not in {"smoke", "humaneval+", "mbpp+"} and not self.source.startswith(
+            "jsonl:"
+        ):
+            raise ValueError("unknown benchmark source")
+        if self.limit is not None and self.seed is None:
+            raise ValueError("supply a sampling seed with limit")
+        if self.rates and min(self.rates) < 0:
+            raise ValueError("negative token rate")
+        if self.sandbox.backend != "docker" and not (
+            self.sandbox.backend == "subprocess"
+            and self.llm.provider == "mock"
+            and self.source == "smoke"
+            and not self.llm.mock_script
+        ):
+            raise ValueError("Docker is required except for built-in smoke fixtures")
+        return self
 
 
 class LoopConfig(BaseModel):
@@ -130,7 +204,7 @@ class MemoryConfig(BaseModel):
 
 
 class ExperimentConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     name: str
     condition: str = Field(description="Condition label (see configs/README.md)")

@@ -68,6 +68,14 @@ def judge(
         else None
     )
 
+    return compare_results(inputs, targets, expected, cand)
+
+
+def compare_results(
+    inputs: list[list[Any]], targets: list[str], expected: ExecResult, cand: ExecResult | None
+) -> JudgeReport:
+    """Compare a candidate batch run on just the reference-valid inputs."""
+    valid_idx = [i for i, r in enumerate(expected.results) if r.ok]
     outcomes: list[TestOutcome] = []
     cand_by_idx = {}
     if cand is not None and cand.usable:

@@ -27,10 +27,15 @@ class LLMResponse:
     output_tokens: int
     latency_s: float
     model: str
+    finish_reason: str | None = None
+    usage_known: bool = True
+    raw: dict | None = None
 
 
 class LLMError(RuntimeError):
-    pass
+    def __init__(self, message: str, category: str = "provider"):
+        super().__init__(message)
+        self.category = category
 
 
 class LLMClient(Protocol):
@@ -55,8 +60,44 @@ def _api_key(env: str | None) -> str | None:
     return key
 
 
+def _post(http: httpx.Client, url: str, body: dict, headers: dict) -> dict:
+    # Never include provider errors, request headers or transport exceptions in logs.
+    try:
+        response = http.post(url, json=body, headers=headers)
+    except httpx.HTTPError as exc:
+        raise LLMError(f"transport failure ({type(exc).__name__})", "transport") from None
+    if response.status_code != 200:
+        raise LLMError(f"HTTP {response.status_code}", f"http_{response.status_code}")
+    try:
+        data = response.json()
+        if isinstance(data, dict):
+            return data
+    except ValueError:
+        pass
+    raise LLMError("invalid provider response")
+
+
+def _response(data, text, model, started, finish_reason, input_key, output_key):
+    if not isinstance(text, str):
+        raise LLMError("invalid provider message")
+    usage = data.get("usage") or {}
+    known = isinstance(usage, dict) and all(
+        type(usage.get(k)) is int and usage[k] >= 0 for k in (input_key, output_key)
+    )
+    return LLMResponse(
+        text=text,
+        model=model,
+        latency_s=time.monotonic() - started,
+        input_tokens=usage[input_key] if known else 0,
+        output_tokens=usage[output_key] if known else 0,
+        finish_reason=finish_reason,
+        usage_known=known,
+        raw=data,
+    )
+
+
 class OpenAICompatClient:
-    """Any server speaking the OpenAI chat-completions API: vLLM, Ollama, OpenAI, Together, ..."""
+    """Any server speaking the OpenAI chat-completions API: DeepInfra, vLLM, OpenAI, Together, ..."""
 
     def __init__(
         self,
@@ -65,11 +106,13 @@ class OpenAICompatClient:
         api_key_env: str | None,
         timeout_s: float,
         json_mode: bool = True,
+        parameters: dict | None = None,
     ):
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.api_key = _api_key(api_key_env)
         self.json_mode = json_mode
+        self.parameters = parameters or {}
         self._http = httpx.Client(timeout=timeout_s)
 
     def complete(
@@ -84,6 +127,7 @@ class OpenAICompatClient:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         body: dict = {
+            **self.parameters,
             "model": self.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "temperature": temperature,
@@ -94,24 +138,20 @@ class OpenAICompatClient:
         if self.json_mode:
             body["response_format"] = {"type": "json_object"}
         started = time.monotonic()
+        data = _post(self._http, f"{self.base_url}/chat/completions", body, headers)
         try:
-            r = self._http.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
-        except httpx.HTTPError as exc:
-            raise LLMError(f"request failed: {exc}") from exc
-        if r.status_code != 200:
-            raise LLMError(f"HTTP {r.status_code}: {r.text[:300]}")
-        data = r.json()
-        try:
-            text = data["choices"][0]["message"]["content"] or ""
-        except (KeyError, IndexError) as exc:
-            raise LLMError(f"unexpected response shape: {str(data)[:300]}") from exc
-        usage = data.get("usage") or {}
-        return LLMResponse(
-            text=text,
-            input_tokens=int(usage.get("prompt_tokens", 0)),
-            output_tokens=int(usage.get("completion_tokens", 0)),
-            latency_s=time.monotonic() - started,
-            model=self.model,
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise LLMError("unexpected response shape") from None
+        return _response(
+            data,
+            content if content is not None else "",
+            self.model,
+            started,
+            choice.get("finish_reason"),
+            "prompt_tokens",
+            "completion_tokens",
         )
 
 
@@ -120,9 +160,12 @@ class AnthropicClient:
 
     URL = "https://api.anthropic.com/v1/messages"
 
-    def __init__(self, model: str, api_key_env: str | None, timeout_s: float):
+    def __init__(
+        self, model: str, api_key_env: str | None, timeout_s: float, parameters: dict | None = None
+    ):
         self.model = model
         self.api_key = _api_key(api_key_env or "ANTHROPIC_API_KEY")
+        self.parameters = parameters or {}
         self._http = httpx.Client(timeout=timeout_s)
 
     def complete(
@@ -136,6 +179,7 @@ class AnthropicClient:
         system = "\n\n".join(m.content for m in messages if m.role == "system")
         turns = [{"role": m.role, "content": m.content} for m in messages if m.role != "system"]
         body: dict = {
+            **self.parameters,
             "model": self.model,
             "max_tokens": max_tokens,
             "temperature": temperature,
@@ -149,33 +193,31 @@ class AnthropicClient:
             "content-type": "application/json",
         }
         started = time.monotonic()
+        data = _post(self._http, self.URL, body, headers)
         try:
-            r = self._http.post(self.URL, json=body, headers=headers)
-        except httpx.HTTPError as exc:
-            raise LLMError(f"request failed: {exc}") from exc
-        if r.status_code != 200:
-            raise LLMError(f"HTTP {r.status_code}: {r.text[:300]}")
-        data = r.json()
-        text = "".join(
-            block.get("text", "")
-            for block in data.get("content", [])
-            if block.get("type") == "text"
-        )
-        usage = data.get("usage") or {}
-        return LLMResponse(
-            text=text,
-            input_tokens=int(usage.get("input_tokens", 0)),
-            output_tokens=int(usage.get("output_tokens", 0)),
-            latency_s=time.monotonic() - started,
-            model=self.model,
+            text = "".join(block["text"] for block in data["content"] if block["type"] == "text")
+        except (KeyError, TypeError):
+            raise LLMError("unexpected response shape") from None
+        return _response(
+            data,
+            text,
+            self.model,
+            started,
+            data.get("stop_reason"),
+            "input_tokens",
+            "output_tokens",
         )
 
 
 def make_client(cfg) -> LLMClient:  # cfg: capylab.config.LLMConfig
+    if cfg.provider != "mock" and not (cfg.model or "").strip():
+        raise LLMError("set llm.model explicitly for live inference")
     if cfg.provider == "openai_compat":
-        return OpenAICompatClient(cfg.model, cfg.base_url, cfg.api_key_env, cfg.timeout_s)
+        return OpenAICompatClient(
+            cfg.model, cfg.base_url, cfg.api_key_env, cfg.timeout_s, cfg.json_mode, cfg.parameters
+        )
     if cfg.provider == "anthropic":
-        return AnthropicClient(cfg.model, cfg.api_key_env, cfg.timeout_s)
+        return AnthropicClient(cfg.model, cfg.api_key_env, cfg.timeout_s, cfg.parameters)
     if cfg.provider == "mock":
         from capylab.llm.mock import SimulatedLLM
 

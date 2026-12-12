@@ -222,7 +222,7 @@ def evaluate_run(
     cfg = load_run_config(run_dir)
     out_dir = run_dir / "eval"
     out_dir.mkdir(exist_ok=True)
-    tracer = Tracer(out_dir / "trace.jsonl", run_id=run_dir.name)
+    tracer = Tracer(out_dir / "trace.jsonl", run_id=run_dir.name, key_env=cfg.llm.api_key_env)
     client = client or make_client(cfg.llm)
     sandbox = sandbox or make_sandbox(cfg.sandbox)
     embedder = make_embedder(cfg.memory.embedder)

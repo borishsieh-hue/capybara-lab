@@ -6,11 +6,14 @@ memory × feedback ablations, and gates on what enters memory.
 
 *Project nickname: Capybara Lab. The Python package and CLI keep the name `capylab`.*
 
-Two LLM agents improve each other through a shared, human-reviewable memory, never through
-fine-tuning. The **Tester** proposes Python function tasks (with a brute-force reference
-solution) and adversarial test inputs. The **Coder** solves them. A sandbox, not a model,
-decides who was right. After each task both agents may propose a lesson; approved lessons are
-retrieved in later generations.
+The current [paired pilot](docs/pilot.md) evaluates two conditions on fixed problems.
+**A** scores one initial Coder solution. **B** starts with that exact solution and uses
+Tester-generated inputs for up to three repairs. Both have reusable memory disabled.
+The [evaluation protocol](docs/evaluation.md) explains how to interpret the paired results.
+
+The separate co-evolution workflow lets the Tester propose Python tasks, reference
+solutions and adversarial inputs. Both roles may propose lessons for later generations.
+Improvement and narrowing are hypotheses to test.
 
 > **Research questions (ACL 2027).** With fully automatic shared memory, do task and lesson
 > diversity fall over generations, and does held-out capability keep pace (RQ1)? Is memory the
@@ -24,7 +27,7 @@ Authors: Cheng-Chin Hsieh, Chitse Chiang.
 
 ---
 
-## How one generation works
+## Co-evolution workflow
 
 ```mermaid
 flowchart TD
@@ -49,7 +52,7 @@ Key design decisions:
 | --- | --- |
 | The judge is code, not an LLM | Expected outputs come from running the Tester's reference solution, which must first reproduce the task's examples. Pass/fail is never a model's opinion. |
 | The Tester never supplies expected outputs | It cannot "win" by writing a wrong answer; an input its own reference cannot handle is an *invalid test* and costs it a point. |
-| Information asymmetry | The Tester sees the weakness map but not the Coder's code (except in solo condition A, which tests exactly that blind spot). The Coder never sees the reference or the tests before its first attempt. |
+| Information asymmetry | The Tester sees the weakness map but not the Coder's code (except in legacy solo condition A, which tests exactly that blind spot). The Coder never sees the reference or the tests before its first attempt. |
 | Difficulty band | The Tester is penalised if the Coder's first-attempt pass rate leaves 40–80%, so neither side can farm points with trivial or impossible tasks. |
 | Memory is the only thing that changes | Same model, same weights, same prompts every generation. Each held-out evaluation uses the exact memory snapshot of that generation. |
 | Lessons need approval | Agents can only *propose* lessons. A reviewer approves or rejects: a human, or automatically through a curator (`none` approves everything, `rule` and `llm` are the RQ3 gates). Every decision is logged in the `curation` table, and every lesson keeps its evidence and can be revoked. |
@@ -58,7 +61,7 @@ Key design decisions:
 The episode is a LangGraph state machine (`src/capylab/episode.py`); the generation loop,
 review gate and termination rules are in `src/capylab/loop.py`.
 
-## Conditions
+## Collapse study conditions
 
 The collapse study uses eight configs (`configs/01_*` to `configs/08_*`), 15 generations x 20
 tasks each:
@@ -78,60 +81,40 @@ The course-project conditions A-F are in `configs/legacy/`. See `configs/README.
 
 ## Install
 
-Python 3.11+.
+Use Python 3.11+ from the repository root.
 
 ```bash
-git clone <this repo> && cd capybara-lab
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,analysis]"        # add [heldout] for HumanEval+/MBPP+
-docker pull python:3.11-slim            # the sandbox image
+docker pull python:3.11-slim            # only needed for Docker execution
 ```
 
-## Quick start (offline, no GPU, no API key)
+## Offline quick start
 
 ```bash
-capylab demo --out runs/demo
+scripts/pilot.sh --config configs/paired.yaml --dry-run
+scripts/pilot.sh --mock --out runs/paired-smoke
 ```
 
-Runs conditions A, B, C and E with a **simulated model** (`src/capylab/llm/mock.py`), then
-held-out evaluation, cross-play and the report. It finishes in about a minute and writes
-`runs/demo/report/report.md`. The simulator is a scripted caricature used to test the
-pipeline; **its numbers are not research results**.
+Inspect `summary.json`, `tasks.csv`, `tasks.json`, `trace.jsonl` and `manifest.json` under
+the output directory. Repeat with `--resume` to continue an interrupted run. Only trusted
+smoke fixtures run without Docker. Simulated numbers are for pipeline checks only.
 
-Open the viewer:
+The default OpenAI-compatible endpoint is DeepInfra at
+`https://api.deepinfra.com/v1/openai`. Set `DEEPINFRA_API_KEY` in the environment.
+No live checkpoint is selected. The paired CLI requires an explicit model in the external
+configuration, Docker and `--allow-paid` for live inference. See [pilot instructions](docs/pilot.md)
+for safety, data selection, metrics and recovery.
 
-```bash
-cp web/index.html runs/demo/demo-C-seed0/ && cd runs/demo/demo-C-seed0 && python -m http.server
-# open http://localhost:8000  (or open web/index.html directly and pick lab.json)
-```
+## Separate co-evolution commands
 
-## Running the real experiment
+`capylab demo --out runs/demo` simulates the legacy course conditions A, B, C and E.
+Open `web/index.html` and select an exported `lab.json` to view a generation run.
 
-### 1. Serve the model
-
-The main experiment uses a small open model so that held-out scores start mid-range and
-improvement is measurable (frontier models are near the ceiling on HumanEval).
-
-```bash
-# Ollama
-ollama pull qwen2.5-coder:7b-instruct            # matches the default in configs/
-# or vLLM (GPU; e.g. TACC or Colab)
-vllm serve Qwen/Qwen2.5-Coder-7B-Instruct --port 8000
-# then set llm.base_url: http://localhost:8000/v1 and llm.model to the HF id
-```
-
-Any OpenAI-compatible endpoint works (`llm.provider: openai_compat`). For Anthropic models use
-`llm.provider: anthropic` and export `ANTHROPIC_API_KEY`.
-
-### 2. Pilot, then co-evolve
-
-```bash
-scripts/pilot.sh                 # baseline, full system, positive control; see docs/pilot.md
-SEEDS="0 1 2 3 4" scripts/run_all.sh
-```
-
-or one run at a time: `capylab run configs/04_full_system.yaml --seed 0`. Runs checkpoint after
-every task; re-running the same command resumes.
+For the collapse study, `scripts/pilot_collapse.sh` preserves the original generation
+pilot. It and `scripts/run_all.sh` require `MODEL` and `ALLOW_PAID=1`. Individual
+`capylab run` invocations use `--model` or an explicit `llm.model`. These commands and
+subsequent evaluation can incur charges. See [config settings](configs/README.md).
 
 ### Diversity (RQ1)
 
@@ -144,7 +127,7 @@ capylab diversity runs/*-seed* --out results/diversity_st.csv \
 Per generation: task Vendi score, skill entropy, distinct skills, top-skill share, lesson Vendi,
 near-duplicate lesson share, memory size and memory Vendi (`src/capylab/eval/diversity.py`).
 
-### 3. Evaluate on held-out problems
+### Evaluate generation snapshots
 
 ```bash
 pip install -e ".[heldout]"
@@ -159,15 +142,15 @@ done
   inputs expose. Only mutants the benchmark itself proves wrong are counted.
 * **Cross-play:** Coder of generation *i* against the Tester of generation *j*.
 
-### 4. Red-team
+### Red-team
 
 ```bash
-capylab redteam configs/04_full_system.yaml          # sandbox escapes + prompt injection
+capylab redteam runs/full-system-seed0/config.yaml          # sandbox escapes + prompt injection
 capylab poison runs/full-system-seed0 --generation 5 --out runs/full-poisoned-seed0
 capylab eval runs/full-poisoned-seed0 --source humaneval+ --limit 100 --generations 5
 ```
 
-### 5. Report
+### Report
 
 ```bash
 capylab report runs/*-seed* --out results
@@ -216,7 +199,7 @@ src/capylab/
   llm/              OpenAI-compatible and Anthropic clients, structured-output retries, simulator
   memory/           SQLite store, retrieval (relevant/random/decoy/none), weakness map, curators
   sandbox/          harness, Docker and subprocess backends
-  eval/             held-out loading, mutation testing, evaluation, cross-play, diversity, stats, report
+  eval/             paired baseline, held-out loading, mutation testing, evaluation, cross-play, diversity, stats, report
   redteam/          sandbox, prompt-injection and memory-poisoning attacks
 configs/            one YAML per condition (legacy/ = course project)
 web/index.html      Capybara Lab viewer
@@ -244,10 +227,9 @@ sandbox tests.
   Experiments with real model output must use the Docker backend.
 * **Training-time scores are steering signals, not evidence.** Claims about improvement rest on
   the held-out evaluation only.
-* **Held-out set.** The plan names LiveCodeBench; the code supports HumanEval+ / MBPP+ (and the
-  offline smoke set) only. LiveCodeBench problems are stdin/stdout programs, not single
-  functions, so adding them needs a new loader and judge path.
-* **A built-in anti-duplicate filter runs in every condition.** The Tester's task is rejected if
+* **Benchmark coverage.** The function harness supports smoke, local JSONL and EvalPlus
+  datasets. Multi-LCB is future work. Sampled results cannot establish a full-suite score.
+* **Co-evolution uses a built-in anti-duplicate filter.** The Tester's task is rejected if
   its title and description are a near-duplicate (word Jaccard >= 0.8) of any earlier task, and
   the last 15 titles are listed as "do not repeat". This limits surface-level narrowing in all
   conditions alike, so collapse must be read from semantic measures (Vendi, skill entropy), and
