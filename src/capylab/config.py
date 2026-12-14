@@ -157,6 +157,7 @@ class CuratorType(StrEnum):
     NONE = "none"  # every proposed lesson is approved (fully automatic memory)
     RULE = "rule"  # execution evidence + similarity cap + per-skill quota; no model calls
     LLM = "llm"  # the same model rates generality, novelty and correctness
+    TYPED = "typed"  # evidence gate, merge repeats per category, cap per category, retire harmful
 
 
 class CuratorConfig(BaseModel):
@@ -173,6 +174,19 @@ class CuratorConfig(BaseModel):
     )
     llm_context: int = Field(
         default=5, ge=0, le=10, description="Similar lessons shown to the judge"
+    )
+    # typed curator only (see docs/memory.md)
+    merge_similarity: float = Field(
+        default=0.85,
+        gt=0.0,
+        le=1.0,
+        description="A new lesson this similar to one in the same pool and category is merged",
+    )
+    max_per_category: int = Field(
+        default=8, ge=1, description="Lessons kept per pool and category; lowest utility retired"
+    )
+    retire_min_uses: int = Field(
+        default=3, ge=1, description="Uses before a lesson can be retired as harmful"
     )
 
 
@@ -194,6 +208,14 @@ class MemoryConfig(BaseModel):
     review: ReviewMode = ReviewMode.AUTO
     tester_reads: bool = Field(
         default=True, description="False: lessons are still written, but only the Coder reads them"
+    )
+    scope: Literal["shared", "role"] = Field(
+        default="shared",
+        description="shared: one pool both roles read. role: each role reads only its own lessons",
+    )
+    per_category: bool = Field(
+        default=False,
+        description="Retrieval takes the best lesson of each category first, then fills up to k",
     )
     curator: CuratorConfig = Field(default_factory=CuratorConfig)
     reset_after_generation: int | None = Field(

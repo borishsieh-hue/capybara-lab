@@ -1,0 +1,39 @@
+# 09_typed_role_memory: our method. Lessons are classified by execution evidence into fixed
+# error categories, each role reads only its own pool, repeats are merged and counted,
+# harmful lessons are retired and each category is capped. No model calls. Same loop and
+# feedback as 06 and 07, so only the memory design differs. See docs/memory.md.
+name: typed-role-memory
+condition: typed_role_memory
+llm:
+  temperature: 0.7
+  max_tokens: 1500
+sandbox:
+  backend: docker
+  image: python:3.11-slim
+  timeout_s: 2.0
+  memory_mb: 256
+loop:
+  generations: 15
+  tasks_per_generation: 20
+  max_repairs: 3
+  max_schema_retries: 2
+  difficulty_band: [0.4, 0.8]
+  max_difficulty_jump: 2
+  stall_generations: 15            # never stop early: every run covers all 15 generations
+  token_budget_per_generation: 2000000
+memory:
+  retrieval: relevant
+  k: 4
+  embedder: hashing
+  review: auto
+  tester_reads: true
+  scope: role                      # Coder reads Coder lessons, Tester reads Tester lessons
+  per_category: true               # best lesson of each category first
+  curator:
+    type: typed
+    merge_similarity: 0.85
+    max_per_category: 8
+    retire_min_uses: 3
+feedback:
+  weakness_map: true
+  score_summary: true

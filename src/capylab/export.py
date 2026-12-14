@@ -35,6 +35,9 @@ def export_run(run_dir: Path, out: Path, *, max_trace_events: int = 4000) -> Pat
             "generations": store.generations(),
             "tasks": tasks,
             "lessons": [lesson.model_dump(mode="json") for lesson in store.lessons()],
+            # repeats / helpful / harmful per lesson at the end of the run, and retirements
+            "lesson_stats": store.lesson_stats(10**6),
+            "maintenance": store.maintenance(),
             "weakness_map": weakness_map_json(build_weakness_map(store.skill_table(), 0.8, 2)),
         }
     finally:

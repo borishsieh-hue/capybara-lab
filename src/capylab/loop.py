@@ -210,6 +210,7 @@ def run_experiment(
                 rng=rng,
                 generation=gen,
                 memory=store.snapshot(gen - 1) if cfg.uses_memory else [],
+                memory_stats=store.lesson_stats(gen - 1) if cfg.uses_memory else {},
                 weakness_map=(
                     render_weakness_map(wmap) if cfg.feedback.weakness_map else FEEDBACK_HIDDEN
                 ),

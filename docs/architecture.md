@@ -36,7 +36,7 @@ the Tester.
 | `judge` | sandbox | `JudgeReport` | expected outputs computed from the reference |
 | `repair` | Coder | `CoderSolution` | as `code`; at most `max_repairs` rounds |
 | `score` | system | `TaskScore` | — |
-| `reflect` | both | ≤ 1 lesson each, stored as *pending* | skipped when memory is off |
+| `reflect` | both | ≤ 1 lesson each, stored as *pending*, with an error category from execution ([memory design](memory.md)) | skipped when memory is off |
 
 Every structured call uses `llm/structured.py`: parse JSON, validate, send the errors back, retry
 up to `max_schema_retries` times, then give up (the task records the failure reason).

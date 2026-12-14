@@ -235,7 +235,7 @@ def test_study_configs_load():
     from pathlib import Path
 
     paths = sorted(Path("configs").glob("[0-9]*.yaml"))
-    assert len(paths) == 8
+    assert len(paths) == 9
     for p in paths:
         cfg = load_config(p)
         assert isinstance(cfg, ExperimentConfig)

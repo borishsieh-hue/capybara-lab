@@ -22,8 +22,8 @@ before use. API headers, messages and model overrides are forbidden in this mapp
 
 ## Collapse study (ACL 2027)
 
-Eight files, one per condition. They differ only in `memory` (retrieval, `tester_reads`,
-`curator`), `feedback` and, for the positive control, `loop.forced_skill`. Model, sandbox,
+Nine files, one per condition. They differ only in `memory` (retrieval, `tester_reads`,
+`scope`, `per_category`, `curator`), `feedback` and, for the positive control, `loop.forced_skill`. Model, sandbox,
 loop sizes and budgets are identical: 15 generations x 20 tasks, no early stop
 (`stall_generations: 15`), so every run has the same length.
 
@@ -37,6 +37,7 @@ loop sizes and budgets are identical: 15 generations x 20 tasks, no early stop
 | `06_rule_gate.yaml` | gated | yes | yes | **rule** | RQ3: does a gate with no model calls help? |
 | `07_llm_gate.yaml` | gated | yes | yes | **llm** | RQ3: does a model gate do better, at what cost? |
 | `08_positive_control.yaml` | every lesson | yes | yes | none | Metric sensitivity: every task forced onto `parsing` |
+| `09_typed_role_memory.yaml` | typed, per role | yes | own pool only | **typed** | Our method: error categories from execution, separate Coder/Tester pools, merged repeats, retired harmful lessons ([memory design](../docs/memory.md)) |
 
 Conditions 01-04 form a 2 x 2 factorial (memory x feedback). The positive control is not a
 memory condition: it shows the diversity metrics detect a collapse we know is there.
@@ -50,6 +51,8 @@ Recent titles still support duplicate filtering. Run with `capylab run CONFIG --
   full-system run before fixing it.
 * `memory.curator.skill_quota` (default 0.25) and `quota_min_size` (default 8).
 * `memory.reset_after_generation` (unset): set it to run the mid-run memory reset intervention.
+* `memory.curator.merge_similarity` (0.85), `max_per_category` (8) and `retire_min_uses` (3)
+  for the typed curator. Check the `curation` and `maintenance` tables of a pilot run first.
 
 ## Course project (legacy)
 

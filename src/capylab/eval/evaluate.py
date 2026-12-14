@@ -31,7 +31,7 @@ from capylab.eval.heldout import HeldoutProblem, load_heldout
 from capylab.eval.mutation import Mutant, generate_mutants
 from capylab.llm.base import LLMClient, Message, make_client
 from capylab.llm.structured import structured_call
-from capylab.memory.retrieval import make_embedder, render_lessons, retrieve
+from capylab.memory.retrieval import make_embedder, render_lessons, retrieve, visible_to
 from capylab.memory.store import RunStore
 from capylab.sandbox.backends import make_sandbox
 from capylab.sandbox.base import ExecResult, Sandbox, values_equal
@@ -242,18 +242,28 @@ def evaluate_run(
                     seed = stable_int(cfg.seed, g, pp.problem.task_id, s)
                     rng = random.Random(seed)
                     tracer.bind(generation=g, problem=pp.problem.task_id, sample=s)
-                    lessons = retrieve(
-                        pp.problem.prompt,
-                        memory,
-                        k=cfg.memory.k,
-                        mode=cfg.memory.retrieval,
-                        embedder=embedder,
-                        rng=rng,
-                    )
-                    text = render_lessons(lessons)
+                    # with role-scoped memory each role reads only its own pool
+                    roles = ("coder", "tester") if cfg.memory.scope == "role" else ("coder",)
+                    picked = {
+                        role: retrieve(
+                            pp.problem.prompt,
+                            visible_to(memory, role, cfg.memory.scope),
+                            k=cfg.memory.k,
+                            mode=cfg.memory.retrieval,
+                            embedder=embedder,
+                            rng=rng,
+                            per_category=cfg.memory.per_category,
+                        )
+                        for role in roles
+                    }
+                    texts = {role: render_lessons(ls) for role, ls in picked.items()}
+                    lessons = picked["coder"]
+                    text = texts["coder"]
                     code = coder_attempt(cfg, client, tracer, pp, text, seed)
                     passed, frac = coder_passes(pp, code, sandbox)
-                    inputs = tester_attempt(cfg, client, tracer, pp, text, seed + 1)
+                    inputs = tester_attempt(
+                        cfg, client, tracer, pp, texts.get("tester", text), seed + 1
+                    )
                     kr, n_valid = kill_rate(pp, inputs, sandbox)
                     base = {
                         "run": run_dir.name,
