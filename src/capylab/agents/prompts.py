@@ -233,14 +233,28 @@ If there is nothing general to learn, return an empty list.
 JSON shape: {{"lessons": [{{"text": "...", "skill": "snake_case_skill"}}]}}"""
 
 
-PAIRED_VERSION = "paired-v1"
+PAIRED_VERSION = "paired-v2"
 
 
 def paired_prompt(
-    problem: str, entry: str, role: str, *, previous: str = "", feedback: str = ""
+    problem: str,
+    entry: str,
+    role: str,
+    *,
+    previous: str = "",
+    feedback: str = "",
+    with_reference: bool = False,
 ) -> str:
     """Public fixed-task view. The Tester never receives a Coder turn."""
     public = _untrusted("problem", problem)
+    if role == "tester" and with_reference:
+        return f"""Write test INPUTS that would expose bugs in implementations of {entry}.
+Also write your own REFERENCE implementation of {entry}: its outputs on your inputs are the
+expected answers. Make it simple, slow if needed, but certainly correct (brute force is fine),
+using only the Python standard library.
+{public}
+Give up to 12 small valid positional argument lists.
+JSON shape: {{"reference": "complete Python source defining {entry}", "inputs": [[...], [...]]}}"""
     if role == "tester":
         return f"""Write test INPUTS that would expose bugs in implementations of {entry}.
 {public}
