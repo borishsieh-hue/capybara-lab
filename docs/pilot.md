@@ -2,7 +2,9 @@
 
 See [the architecture](architecture.md) for the design. Each fixed problem
 produces two observations from a single initial Coder response. A keeps that response.
-B tests it and can repair it up to three times. Neither role has reusable memory.
+B tests it and can repair it up to three times. Neither role has reusable memory. By default the
+Tester supplies the expected outputs itself; the canonical solution is used only for the
+final hidden-test verdict and to score the Tester's expected outputs.
 
 ## Offline checks
 
@@ -35,6 +37,7 @@ by `PairedConfig`. Unknown keys, including generation and memory settings, are e
 | `llm` | Explicit checkpoint in `model` for live use. See [provider settings](../configs/README.md). Both roles use the same client. |
 | `rates` | Optional pair of input and output USD rates per million tokens. Estimates only. No price lookup or spending cap. |
 | `max_repairs` | From zero through three. Defaults to three. |
+| `expected_from` | `tester` (default): the Tester also writes a reference implementation and the sandbox runs it to produce B's expected outputs, as in the generation loop. The reference must first pass any worked examples in the public prompt, or the suite is discarded. `oracle`: the canonical solution produces them, an upper bound in which the Tester never errs. |
 | `sandbox` | Docker for all live use and external data. Supply a locally available image. The runner records and uses its inspected ID. |
 
 JSONL uses one `HeldoutProblem` per line with unique `task_id`, public `prompt`

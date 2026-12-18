@@ -17,8 +17,14 @@ failures and missing observations are separate counts. All undefined rates are J
 | `nonempty_rate` | Fraction of pairs with a usable generated suite |
 | `detection_rate` | Initial hidden failures flagged by the visible suite divided by initial failures |
 | `apparent_false_alarm_rate` | Initial hidden successes flagged by the visible suite divided by initial successes |
+| `output_accuracy` | Tester expected outputs equal to the canonical output, over inputs where both ran (`expected_from: tester` only) |
+| `expected_on_invalid` | Inputs the canonical solution rejects but the Tester's reference answered |
+| `reference_rejection_rate` | Tester references that failed the public worked examples, over references checked against at least one example |
 
-A and B measure the combined effect of testing and additional attempts. Adaptive repair
+With `expected_from: tester` (default) B's visible expected outputs come from the Tester's own
+reference, so a wrong reference can mislead a repair; the canonical solution is never shown and
+is used only for the final verdict and the three metrics above. `expected_from: oracle` is the
+upper bound in which the Tester's expected outputs are always correct. A and B measure the combined effect of testing and additional attempts. Adaptive repair
 success differs from pass@k. Hidden cases can miss bugs. Inspect discrepancies before
 attributing errors to the Tester. The harness considers up to twelve generated argument
 lists, skips duplicates and oversized or malformed cases, checks available public arity

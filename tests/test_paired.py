@@ -12,7 +12,7 @@ from capylab.cli import app
 from capylab.config import LLMConfig, PairedConfig
 from capylab.eval import paired_run
 from capylab.eval.heldout import HeldoutProblem
-from capylab.eval.paired import Pair
+from capylab.eval.paired import Pair, public_examples
 from capylab.eval.paired_metrics import summarize, usage
 from capylab.eval.smoke_set import SMOKE_PROBLEMS
 from capylab.llm.base import LLMError, LLMResponse, Message, make_client
@@ -28,7 +28,11 @@ PROBLEM = HeldoutProblem(
 )
 BAD = "def f(x): return x  # private-initial"
 GOOD = "def f(x): return 2*x"
-MOCK = PairedConfig(llm={"provider": "mock"}, sandbox={"backend": "subprocess"})
+GOOD_REPLY = {"code": GOOD}
+MOCK = PairedConfig(
+    llm={"provider": "mock"}, sandbox={"backend": "subprocess"}, expected_from="oracle"
+)
+TESTER = MOCK.model_copy(update={"expected_from": "tester"})
 
 
 class Script:
@@ -142,6 +146,95 @@ def test_metrics():
     empty = summarize([], 0)
     for key in ("change_pp", "pass_at_1", "final_success", "validity_rate", "recovery_rate"):
         assert empty[key] is None
+    assert summary["output_accuracy"] is None and summary["reference_rejection_rate"] is None
+    own = [
+        dict(
+            rows[0],
+            expected_checked=c,
+            expected_correct=k,
+            expected_on_invalid=1,
+            examples_checked=e,
+            reference_rejected=r,
+        )
+        for c, k, e, r in [(4, 3, 1, False), (2, 1, 0, False), (0, 0, 2, True)]
+    ]
+    summary = summarize(own, 3)
+    assert summary["output_accuracy"] == 4 / 6 and summary["expected_on_invalid"] == 3
+    assert summary["references_example_checked"] == 2 and summary["references_rejected"] == 1
+    assert summary["reference_rejection_rate"] == 0.5
+
+
+TESTER_REF = "def f(x):\n    return x * 2  # tester-reference"
+EXAMPLE_PROBLEM = PROBLEM.model_copy(
+    update={
+        "prompt": 'def f(x: int):\n    """Double a positive integer.\n\n    >>> f(3)\n    6\n    """'
+    }
+)
+
+
+def test_public_examples_from_doctests_and_asserts():
+    prompt = (
+        'def g(a, b):\n    """Add.\n    >>> g(1, 2)\n    3\n    >>> print("x")\n    x\n'
+        '    assert g(2, 2) == 4\n    assert other(1) == 1\n    """'
+    )
+    assert public_examples(prompt, "g") == [
+        "assert _capylab_same((g(1, 2)), (3))",
+        "assert g(2, 2) == 4",
+    ]
+    assert public_examples(PROBLEM.prompt, "f") == []
+
+
+def test_tester_reference_sets_expected_outputs(tmp_path, sandbox):
+    script = Script(
+        {"code": BAD}, {"reference": TESTER_REF, "inputs": [[2], [3], [-1]]}, GOOD_REPLY
+    )
+    trace = Tracer(tmp_path / "trace.jsonl", "r")
+    row = Pair(TESTER, script, sandbox, trace, PROBLEM).run()
+    assert not row["A"] and row["B"] and row["stop"] == "visible_success"
+    assert "REFERENCE implementation" in script.seen[1]
+    assert all("private-reference" not in m and "73119" not in m for m in script.seen)
+    # [-1] is outside the canonical solution's precondition: the Tester's reference accepts it
+    assert row["valid"] == 3 and row["expected_on_invalid"] == 1
+    assert row["expected_checked"] == row["expected_correct"] == 2
+    stages = [e["stage"] for e in read_trace(trace.path) if e["node"] == "execution"]
+    assert stages == [
+        "hidden_reference",
+        "tester_reference",
+        "oracle_check",
+        "initial",
+        "repair",
+        "judge_A",
+        "judge_B",
+    ]
+
+
+def test_wrong_tester_reference_can_cause_a_regression(sandbox):
+    wrong = "def f(x):\n    return x  # mistaken reference"
+    script = Script({"code": GOOD}, {"reference": wrong, "inputs": [[2]]}, {"code": BAD})
+    row = Pair(TESTER, script, sandbox, Tracer(None, "r"), PROBLEM).run()
+    assert row["A"] and not row["B"] and row["repairs"] == 1
+    assert "expected 2" in script.seen[2]
+    assert row["expected_checked"] == 1 and row["expected_correct"] == 0
+
+
+@pytest.mark.parametrize(
+    "reference, rejected", [(TESTER_REF, False), ("def f(x): return x+1", True)]
+)
+def test_reference_must_pass_public_examples(sandbox, reference, rejected):
+    script = Script({"code": BAD}, {"reference": reference, "inputs": [[2]]}, GOOD_REPLY)
+    row = Pair(TESTER, script, sandbox, Tracer(None, "r"), EXAMPLE_PROBLEM).run()
+    assert row["examples_checked"] == 1 and row["reference_rejected"] is rejected
+    if rejected:
+        assert row["stop"] == "reference_failed_examples" and row["valid"] == 0
+        assert row["repairs"] == 0 and row["B"] == row["A"] and len(script.seen) == 2
+    else:
+        assert row["stop"] == "visible_success" and row["B"]
+
+
+def test_missing_reference_gives_no_suite(sandbox):
+    script = Script({"code": BAD}, {"inputs": [[2]]})
+    row = Pair(TESTER, script, sandbox, Tracer(None, "r"), PROBLEM).run()
+    assert row["stop"] == "no_usable_tests" and row["valid"] == 0 and len(script.seen) == 2
 
 
 def test_archive_resume_and_no_cross_task_history(tmp_path, sandbox, monkeypatch):

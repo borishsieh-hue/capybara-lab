@@ -1,5 +1,8 @@
 # Fixed-task A/B. Set llm.model in a separate run configuration for live use.
 source: smoke
+# tester: the Tester's own reference sets B's expected outputs (main protocol).
+# oracle: the canonical solution does (upper bound, Tester never errs).
+expected_from: tester
 llm: {}
 sandbox:
   backend: docker
