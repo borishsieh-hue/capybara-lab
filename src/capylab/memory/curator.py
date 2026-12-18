@@ -10,6 +10,13 @@ generation, in proposal order:
   of memory (once memory holds at least ``quota_min_size`` lessons).
 * ``llm``  - one call to the same frozen model, which sees the lesson, its evidence and the most
   similar lessons in memory, and rates it general, novel and correct. All three must hold.
+* ``typed`` - no model calls; works on the error categories of memory/categories.py
+  (see docs/memory.md). Reject a lesson without execution evidence. If it is at least
+  ``merge_similarity`` similar to a lesson of the same pool (author role) and category, do not
+  add it: count it as a repeat of that lesson instead. After the batch, retire lessons used at
+  least ``retire_min_uses`` times that were harmful more often than helpful, then keep at most
+  ``max_per_category`` lessons per pool and category, retiring the lowest-utility ones.
+  Retired lessons are revoked at this generation, so earlier snapshots stay exact.
 
 Every decision is written to the ``curation`` table with its reasons, the similarity and skill
 share it saw, and its token and time cost, so gate accuracy and cost can be analysed later.
@@ -28,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from capylab.config import CuratorConfig, CuratorType, ExperimentConfig
 from capylab.llm.base import LLMClient, Message
 from capylab.llm.structured import structured_call
+from capylab.memory.categories import role_of
 from capylab.memory.retrieval import Embedder
 from capylab.memory.store import RunStore
 from capylab.schemas import Lesson, LessonStatus
@@ -79,6 +87,7 @@ class Decision:
     skill_share: float = 0.0
     tokens: int = 0
     latency_s: float = 0.0
+    merge_into: str | None = None
 
 
 def has_evidence(lesson: Lesson) -> bool:
@@ -135,6 +144,8 @@ class Curator:
         d = Decision(accept=True, max_similarity=max_sim, skill_share=share)
         if self.cfg.type == CuratorType.NONE:
             return d
+        if self.cfg.type == CuratorType.TYPED:
+            return self._typed_decide(lesson, memory, d)
         if self.cfg.type == CuratorType.RULE:
             if self.cfg.require_evidence and not has_evidence(lesson):
                 d.reasons.append("no_execution_evidence")
@@ -145,6 +156,25 @@ class Curator:
             d.accept = not d.reasons
             return d
         return self._llm_decide(lesson, similar, d)
+
+    def _typed_decide(self, lesson: Lesson, memory: list[Lesson], d: Decision) -> Decision:
+        if self.cfg.require_evidence and not has_evidence(lesson):
+            d.reasons.append("no_execution_evidence")
+            d.accept = False
+            return d
+        same = [
+            m
+            for m in memory
+            if role_of(m.author) == role_of(lesson.author) and m.category == lesson.category
+        ]
+        if same:
+            sims = self._vec(same) @ self._vec([lesson])[0]
+            best = int(np.argmax(sims))
+            if float(sims[best]) >= self.cfg.merge_similarity:
+                d.merge_into = same[best].id
+                d.reasons.append("repeat")
+                d.accept = False
+        return d
 
     def _llm_decide(self, lesson: Lesson, similar: list[Lesson], d: Decision) -> Decision:
         assert self.client is not None and self.exp is not None and self.tracer is not None
@@ -196,13 +226,19 @@ def curate_generation(store: RunStore, gen: int, curator: Curator) -> dict[str, 
         else:
             store.reject(lesson.id, by=curator.name)
             counts["rejected"] += 1
+            if d.merge_into is not None:
+                store.record_event(
+                    d.merge_into, generation=gen, task_id=lesson.source_task, kind="repeat"
+                )
+                counts["merged"] = counts.get("merged", 0) + 1
+        decision = "approve" if d.accept else "merge" if d.merge_into else "reject"
         store.record_curation(
             {
                 "lesson_id": lesson.id,
                 "generation": gen,
                 "curator": curator.cfg.type.value,
-                "decision": "approve" if d.accept else "reject",
-                "reasons": d.reasons,
+                "decision": decision,
+                "reasons": d.reasons if d.merge_into is None else [f"repeat_of:{d.merge_into}"],
                 "max_similarity": round(d.max_similarity, 4),
                 "skill_share": round(d.skill_share, 4),
                 "tokens": d.tokens,
@@ -213,8 +249,51 @@ def curate_generation(store: RunStore, gen: int, curator: Curator) -> dict[str, 
             curator.tracer.event(
                 "curate",
                 lesson=lesson.id,
-                decision="approve" if d.accept else "reject",
+                decision=decision,
                 reasons=d.reasons,
                 max_similarity=round(d.max_similarity, 4),
             )
+    if curator.cfg.type == CuratorType.TYPED:
+        counts["retired"] = maintain(store, gen, curator.cfg)
+        if curator.tracer:
+            curator.tracer.event("memory_maintenance", generation=gen, retired=counts["retired"])
     return counts
+
+
+def maintain(store: RunStore, gen: int, cfg: CuratorConfig) -> int:
+    """Retire harmful lessons, then cap each (pool, category). Returns how many were retired."""
+    stats = store.lesson_stats(gen)
+
+    def st(m: Lesson) -> dict[str, int]:
+        return stats.get(m.id, {"repeats": 1, "helpful": 0, "harmful": 0})
+
+    retired = 0
+    live = store.lessons(LessonStatus.APPROVED)
+    for m in live:
+        s = st(m)
+        if s["helpful"] + s["harmful"] >= cfg.retire_min_uses and s["harmful"] > s["helpful"]:
+            store.revoke(m.id, generation=gen)
+            store.record_maintenance(
+                gen, m.id, "retire", f"harmful {s['harmful']} > helpful {s['helpful']}"
+            )
+            retired += 1
+    groups: dict[tuple[str | None, str], list[Lesson]] = {}
+    for m in store.lessons(LessonStatus.APPROVED):
+        groups.setdefault((role_of(m.author), m.category), []).append(m)
+    for group in groups.values():
+        if len(group) <= cfg.max_per_category:
+            continue
+        # lowest utility first; ties: fewer repeats, then older, then id
+        group.sort(
+            key=lambda m: (
+                st(m)["helpful"] - st(m)["harmful"],
+                st(m)["repeats"],
+                m.approved_generation or 0,
+                m.id,
+            )
+        )
+        for m in group[: len(group) - cfg.max_per_category]:
+            store.revoke(m.id, generation=gen)
+            store.record_maintenance(gen, m.id, "cap", f"over {cfg.max_per_category} per category")
+            retired += 1
+    return retired

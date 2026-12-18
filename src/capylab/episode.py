@@ -17,7 +17,7 @@ import json
 import random
 import uuid
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypedDict
 
 # langgraph/langchain-core print a pending-deprecation warning on import and install their
@@ -31,9 +31,10 @@ from capylab.config import AgentMode, ExperimentConfig
 from capylab.judge import check_reference, compute_expected, failure_feedback, judge
 from capylab.llm.base import LLMClient, Message
 from capylab.llm.structured import structured_call
-from capylab.memory.retrieval import Embedder, render_lessons, retrieve
+from capylab.memory.categories import classify_coder, classify_tester
+from capylab.memory.retrieval import Embedder, render_lessons, retrieve, visible_to
 from capylab.memory.store import RunStore
-from capylab.sandbox.base import ExecResult, Sandbox
+from capylab.sandbox.base import ExecResult, Sandbox, encode_expected, values_equal
 from capylab.schemas import (
     AttackTests,
     CoderSolution,
@@ -65,6 +66,8 @@ class EpisodeEnv:
     difficulty_range: tuple[int, int]
     previous_difficulty: int | None
     recent_titles: list[str]
+    # per lesson id: repeats / helpful / harmful counts as of the end of the previous generation
+    memory_stats: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 class EpisodeState(TypedDict, total=False):
@@ -75,6 +78,8 @@ class EpisodeState(TypedDict, total=False):
     coder_lessons: list[str]
     code: str
     cited: list[str]
+    first_code: str
+    first_cited: list[str]
     inputs: list[list[Any]]
     targets: list[str]
     expected: dict[str, Any]
@@ -108,14 +113,31 @@ def _call(env: EpisodeEnv, role: str, node: str, user: str, model_cls, validator
     )
 
 
-def _lessons_for(env: EpisodeEnv, query: str) -> list[Lesson]:
+def _pool(env: EpisodeEnv, role: str) -> list[Lesson]:
+    return visible_to(env.memory, role, env.cfg.memory.scope)
+
+
+def _lessons_for(env: EpisodeEnv, query: str, role: str) -> list[Lesson]:
     return retrieve(
         query,
-        env.memory,
+        _pool(env, role),
         k=env.cfg.memory.k,
         mode=env.cfg.memory.retrieval,
         embedder=env.embedder,
         rng=env.rng,
+        per_category=env.cfg.memory.per_category,
+        repeats={i: st["repeats"] for i, st in env.memory_stats.items()},
+    )
+
+
+def misread_example(task: TaskSpec, code: str, sandbox: Sandbox) -> bool:
+    """True when ``code`` runs but returns a wrong value on one of the task's public examples."""
+    res = sandbox.run(code, task.function_name, [ex.args for ex in task.examples])
+    if not res.usable:
+        return False
+    return any(
+        r.ok and not values_equal(r.value, encode_expected(ex.expected))
+        for ex, r in zip(task.examples, res.results, strict=True)
     )
 
 
@@ -138,18 +160,18 @@ def _exec_from_dict(d: dict[str, Any]) -> ExecResult:
 
 
 def build_episode_graph(env: EpisodeEnv):
-    known_ids = {lesson.id for lesson in env.memory}
     # decoy texts carry ids D0..D9; citing them is allowed (they are what the Coder was shown)
-    coder_known_ids = known_ids | {f"D{i}" for i in range(10)}
+    decoys = {f"D{i}" for i in range(10)}
+    coder_known_ids = {m.id for m in _pool(env, "coder")} | decoys
     tester_reads = env.cfg.memory.tester_reads
-    tester_known_ids = coder_known_ids if tester_reads else set()
+    tester_known_ids = ({m.id for m in _pool(env, "tester")} | decoys) if tester_reads else set()
 
     def propose(state: EpisodeState) -> EpisodeState:
         query = "task design attack"
         if env.cfg.feedback.weakness_map:
             # only steer retrieval by the weakness map when the Tester is allowed to see it
             query += " " + " ".join(env.weakness_map.splitlines()[1:4])
-        tester_mem = _lessons_for(env, query) if tester_reads else []
+        tester_mem = _lessons_for(env, query, "tester") if tester_reads else []
         res = _call(
             env,
             "tester",
@@ -197,7 +219,7 @@ def build_episode_graph(env: EpisodeEnv):
 
     def retrieve_node(state: EpisodeState) -> EpisodeState:
         task = TaskSpec.model_validate(state["task"])
-        lessons = _lessons_for(env, f"{task.description} {' '.join(task.target_skills)}")
+        lessons = _lessons_for(env, f"{task.description} {' '.join(task.target_skills)}", "coder")
         env.tracer.event(
             "retrieve", retrieved=[m.id for m in lessons], mode=env.cfg.memory.retrieval.value
         )
@@ -207,7 +229,7 @@ def build_episode_graph(env: EpisodeEnv):
         by_id = {m.id: m for m in env.memory}
         if env.cfg.memory.retrieval.value == "decoy":
             # decoys are not in the store; re-sample deterministically per call
-            return render_lessons(_lessons_for(env, "decoy"))
+            return render_lessons(_lessons_for(env, "decoy", "coder"))
         return render_lessons([by_id[i] for i in ids if i in by_id])
 
     def code(state: EpisodeState) -> EpisodeState:
@@ -221,11 +243,14 @@ def build_episode_graph(env: EpisodeEnv):
             validator=lambda s: validate_solution(s, task, coder_known_ids),
         )
         if res.value is None:
-            return {
-                "code": f"def {task.function_name}(*args):\n    raise NotImplementedError\n",
-                "cited": [],
-            }
-        return {"code": res.value.code, "cited": res.value.cited_lessons}
+            stub = f"def {task.function_name}(*args):\n    raise NotImplementedError\n"
+            return {"code": stub, "cited": [], "first_code": stub, "first_cited": []}
+        return {
+            "code": res.value.code,
+            "cited": res.value.cited_lessons,
+            "first_code": res.value.code,
+            "first_cited": res.value.cited_lessons,
+        }
 
     def attack(state: EpisodeState) -> EpisodeState:
         task = TaskSpec.model_validate(state["task"])
@@ -347,9 +372,14 @@ def build_episode_graph(env: EpisodeEnv):
             env.tracer.event("reflect", proposed=[], skipped="no_memory")
             return {"proposed_lessons": []}
         if first.n_valid and not first.all_passed:
+            # the example check costs one sandbox run, so only when no exception decides it
+            raised = any(o.error for o in first.valid_outcomes if not o.passed)
+            misread = not raised and misread_example(task, state.get("first_code", ""), env.sandbox)
+            category = classify_coder(first, misread_example=misread)
             jobs.append(
                 (
                     "coder",
+                    category,
                     prompts.coder_reflect(
                         task=task,
                         first_feedback=failed,
@@ -359,8 +389,15 @@ def build_episode_graph(env: EpisodeEnv):
                 )
             )
         if kills or invalid:
-            jobs.append(("tester", prompts.tester_reflect(task=task, kills=kills, invalid=invalid)))
-        for role, user in jobs:
+            n_kills = sum(1 for o in first.valid_outcomes if not o.passed)
+            jobs.append(
+                (
+                    "tester",
+                    classify_tester(n_kills, first.n_invalid),
+                    prompts.tester_reflect(task=task, kills=kills, invalid=invalid),
+                )
+            )
+        for role, category, user in jobs:
             res = _call(env, role, f"reflect_{role}", user, ReflectionOutput)
             if res.value is None:
                 continue
@@ -373,9 +410,10 @@ def build_episode_graph(env: EpisodeEnv):
                     skill=lp.skill,
                     source_task=state["task_id"],
                     evidence=evidence,
+                    category=category,
                 )
                 proposed.append(lesson.id)
-        env.tracer.event("reflect", proposed=proposed)
+        env.tracer.event("reflect", proposed=proposed, categories=[j[1] for j in jobs])
         return {"proposed_lessons": proposed}
 
     g = StateGraph(EpisodeState)
@@ -437,6 +475,7 @@ def _persist(env: EpisodeEnv, state: EpisodeState) -> None:
     )
     if valid and state.get("first_report"):
         first = JudgeReport.model_validate(state["first_report"])
+        _record_use(env, state, first)
         per_skill: dict[str, list[int]] = {}
         for o in first.valid_outcomes:
             skill = (
@@ -450,3 +489,31 @@ def _persist(env: EpisodeEnv, state: EpisodeState) -> None:
             agg[1] += int(o.passed)
         for skill, (n_valid, n_passed) in per_skill.items():
             env.store.record_skill(env.generation, state["task_id"], skill, n_valid, n_passed)
+
+
+def _record_use(env: EpisodeEnv, state: EpisodeState, first: JudgeReport) -> None:
+    """Helpful / harmful events for the lessons each role used on this task.
+
+    Coder: the lessons it cited in its FIRST attempt; helpful when that attempt passed every
+    valid test. Tester: the lessons it was shown when proposing; helpful when its tests exposed
+    a bug, harmful when they exposed none and some were invalid. Anything else is neutral.
+    """
+    if first.n_valid == 0:
+        return
+    known = {m.id for m in env.memory}
+    task_id = state["task_id"]
+    coder_kind = "helpful" if first.all_passed else "harmful"
+    for lesson_id in state.get("first_cited", []):
+        if lesson_id in known:
+            env.store.record_event(
+                lesson_id, generation=env.generation, task_id=task_id, kind=coder_kind
+            )
+    kills = sum(1 for o in first.valid_outcomes if not o.passed)
+    tester_kind = "helpful" if kills else "harmful" if first.n_invalid else None
+    if tester_kind is None:
+        return
+    for lesson_id in state.get("tester_lessons", []):
+        if lesson_id in known:
+            env.store.record_event(
+                lesson_id, generation=env.generation, task_id=task_id, kind=tester_kind
+            )

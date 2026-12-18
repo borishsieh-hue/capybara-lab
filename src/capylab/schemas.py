@@ -130,6 +130,7 @@ class Lesson(BaseModel):
     skill: str
     source_task: str
     evidence: str
+    category: str = "unclassified"  # set from execution evidence, see memory/categories.py
     status: LessonStatus = LessonStatus.PENDING
     approved_by: str | None = None
     approved_generation: int | None = None

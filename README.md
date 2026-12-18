@@ -10,6 +10,8 @@ The current [paired pilot](docs/pilot.md) evaluates two conditions on fixed prob
 **A** scores one initial Coder solution. **B** starts with that exact solution and uses
 Tester-generated inputs for up to three repairs. Both have reusable memory disabled.
 The [evaluation protocol](docs/evaluation.md) explains how to interpret the paired results.
+The [memory design](docs/memory.md) describes typed, role-scoped lessons (condition 09).
+Coding agents should start with [AGENTS.md](AGENTS.md).
 
 The separate co-evolution workflow lets the Tester propose Python tasks, reference
 solutions and adversarial inputs. Both roles may propose lessons for later generations.
@@ -197,13 +199,13 @@ src/capylab/
   export.py         run -> lab.json for the viewer
   agents/prompts.py role prompts (untrusted data delimited)
   llm/              OpenAI-compatible and Anthropic clients, structured-output retries, simulator
-  memory/           SQLite store, retrieval (relevant/random/decoy/none), weakness map, curators
+  memory/           SQLite store, retrieval (relevant/random/decoy/none), error categories, weakness map, curators
   sandbox/          harness, Docker and subprocess backends
   eval/             paired baseline, held-out loading, mutation testing, evaluation, cross-play, diversity, stats, report
   redteam/          sandbox, prompt-injection and memory-poisoning attacks
 configs/            one YAML per condition (legacy/ = course project)
 web/index.html      Capybara Lab viewer
-docs/               architecture, evaluation protocol, threat model
+docs/               architecture, memory design, evaluation protocol, threat model
 tests/              pytest suite (runs offline with the simulator)
 ```
 

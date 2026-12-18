@@ -21,6 +21,7 @@ from typing import Protocol
 import numpy as np
 
 from capylab.config import RetrievalMode
+from capylab.memory.categories import role_of
 from capylab.schemas import Lesson
 
 _TOKEN = re.compile(r"[a-z0-9_]+")
@@ -100,6 +101,17 @@ DECOY_POOL = [
 ]
 
 
+def visible_to(lessons: list[Lesson], role: str, scope: str) -> list[Lesson]:
+    """The lessons ``role`` may read. ``shared``: all of them. ``role``: its own pool, plus
+    lessons that belong to no role (single-agent and red-team lessons)."""
+    if scope == "shared":
+        return list(lessons)
+    return [m for m in lessons if role_of(m.author) in (None, role)]
+
+
+REPEAT_BOOST = 0.1  # score multiplier per merged repeat, capped at five repeats
+
+
 def retrieve(
     query: str,
     lessons: list[Lesson],
@@ -108,6 +120,8 @@ def retrieve(
     mode: RetrievalMode,
     embedder: Embedder,
     rng: random.Random,
+    per_category: bool = False,
+    repeats: dict[str, int] | None = None,
 ) -> list[Lesson]:
     if mode == RetrievalMode.NONE:
         return []
@@ -132,9 +146,27 @@ def retrieve(
         return rng.sample(lessons, min(k, len(lessons)))
     vecs = embedder.embed([f"{lesson.skill} {lesson.text}" for lesson in lessons])
     q = embedder.embed([query])[0]
-    scores = vecs @ q
-    order = sorted(range(len(lessons)), key=lambda i: (-float(scores[i]), lessons[i].id))
-    return [lessons[i] for i in order[:k]]
+    scores = [float(s) for s in vecs @ q]
+    if repeats:
+        # repeated mistakes are preferred: up to +50% for a lesson merged five or more times
+        scores = [
+            s * (1 + REPEAT_BOOST * min(repeats.get(m.id, 1) - 1, 5))
+            for s, m in zip(scores, lessons, strict=True)
+        ]
+    order = sorted(range(len(lessons)), key=lambda i: (-scores[i], lessons[i].id))
+    if not per_category:
+        return [lessons[i] for i in order[:k]]
+    # best lesson of each category first (in score order), then the best of the rest
+    picked: list[int] = []
+    seen: set[str] = set()
+    for i in order:
+        if lessons[i].category not in seen:
+            seen.add(lessons[i].category)
+            picked.append(i)
+    picked = picked[:k]
+    picked += [i for i in order if i not in picked][: k - len(picked)]
+    picked.sort(key=lambda i: (-scores[i], lessons[i].id))
+    return [lessons[i] for i in picked]
 
 
 def render_lessons(lessons: list[Lesson]) -> str:

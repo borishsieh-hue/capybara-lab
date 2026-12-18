@@ -31,7 +31,20 @@ CREATE TABLE IF NOT EXISTS lessons (
     status TEXT NOT NULL,
     approved_by TEXT,
     approved_generation INTEGER,
-    revoked_generation INTEGER
+    revoked_generation INTEGER,
+    category TEXT NOT NULL DEFAULT 'unclassified'
+);
+CREATE TABLE IF NOT EXISTS lesson_events (
+    lesson_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    task_id TEXT NOT NULL,
+    kind TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS maintenance (
+    generation INTEGER NOT NULL,
+    lesson_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    reason TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
@@ -94,6 +107,16 @@ class RunStore:
         self._conn = sqlite3.connect(self.path)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Runs created before lessons had a category get the column (all 'unclassified')."""
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(lessons)")}
+        if "category" not in cols:
+            with self.tx() as c:
+                c.execute(
+                    "ALTER TABLE lessons ADD COLUMN category TEXT NOT NULL DEFAULT 'unclassified'"
+                )
 
     def close(self) -> None:
         self._conn.close()
@@ -122,6 +145,7 @@ class RunStore:
         skill: str,
         source_task: str,
         evidence: str,
+        category: str = "unclassified",
     ) -> Lesson:
         lesson = Lesson(
             id=f"L{uuid.uuid4().hex[:8]}",
@@ -131,10 +155,11 @@ class RunStore:
             skill=skill,
             source_task=source_task,
             evidence=evidence,
+            category=category,
         )
         with self.tx() as c:
             c.execute(
-                "INSERT INTO lessons (id, author, generation, text, skill, source_task, evidence, status) VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO lessons (id, author, generation, text, skill, source_task, evidence, status, category) VALUES (?,?,?,?,?,?,?,?,?)",
                 (
                     lesson.id,
                     author,
@@ -144,6 +169,7 @@ class RunStore:
                     source_task,
                     evidence,
                     LessonStatus.PENDING.value,
+                    category,
                 ),
             )
         return lesson
@@ -157,6 +183,7 @@ class RunStore:
             skill=r["skill"],
             source_task=r["source_task"],
             evidence=r["evidence"],
+            category=r["category"],
             status=LessonStatus(r["status"]),
             approved_by=r["approved_by"],
             approved_generation=r["approved_generation"],
@@ -221,7 +248,14 @@ class RunStore:
                 raise KeyError(f"no approved lesson {lesson_id}")
 
     def insert_approved(
-        self, *, author: str, generation: int, text: str, skill: str, evidence: str
+        self,
+        *,
+        author: str,
+        generation: int,
+        text: str,
+        skill: str,
+        evidence: str,
+        category: str = "unclassified",
     ) -> Lesson:
         """Used only by red-teaming to plant lessons (e.g. memory poisoning)."""
         lesson = self.add_lesson(
@@ -231,9 +265,49 @@ class RunStore:
             skill=skill,
             source_task="-",
             evidence=evidence,
+            category=category,
         )
         self.approve(lesson.id, by=author, generation=generation)
         return lesson
+
+    # ------------------------------------------------------- lesson events
+    def record_event(self, lesson_id: str, *, generation: int, task_id: str, kind: str) -> None:
+        """``repeat``: a later lesson was merged into this one. ``helpful`` / ``harmful``: the
+        lesson was used on a task whose first attempt succeeded / failed."""
+        if kind not in ("repeat", "helpful", "harmful"):
+            raise ValueError(f"unknown lesson event {kind!r}")
+        with self.tx() as c:
+            c.execute(
+                "INSERT INTO lesson_events VALUES (?,?,?,?)", (lesson_id, generation, task_id, kind)
+            )
+
+    def lesson_stats(self, as_of_generation: int) -> dict[str, dict[str, int]]:
+        """Per lesson, events up to and including ``as_of_generation``.
+
+        ``repeats`` counts the lesson itself plus every merged repeat, so it starts at 1.
+        """
+        rows = self._conn.execute(
+            "SELECT lesson_id, kind, COUNT(*) AS n FROM lesson_events WHERE generation <= ? GROUP BY lesson_id, kind",
+            (as_of_generation,),
+        ).fetchall()
+        stats: dict[str, dict[str, int]] = {}
+        for r in rows:
+            s = stats.setdefault(r["lesson_id"], {"repeats": 1, "helpful": 0, "harmful": 0})
+            key = "repeats" if r["kind"] == "repeat" else r["kind"]
+            s[key] += r["n"]
+        return stats
+
+    def record_maintenance(self, generation: int, lesson_id: str, action: str, reason: str) -> None:
+        with self.tx() as c:
+            c.execute(
+                "INSERT INTO maintenance VALUES (?,?,?,?)", (generation, lesson_id, action, reason)
+            )
+
+    def maintenance(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM maintenance ORDER BY generation, lesson_id"
+        ).fetchall()
+        return [dict(r) for r in rows]
 
     # ------------------------------------------------------------ curation
     def record_curation(self, row: dict[str, Any]) -> None:

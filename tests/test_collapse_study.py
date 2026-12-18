@@ -160,7 +160,10 @@ def test_llm_curator_rejects_copy(tmp_path):
 def test_curated_run_records_every_decision(tmp_path, kind):
     # the hashing embedder scores the simulator's template lessons at ~0.7-0.8 cosine
     curator = {"type": kind, "max_similarity": 0.7}
-    cfg = sim_config(tmp_path, memory={"curator": curator}, loop={"generations": 3})
+    # task ids are random, so the simulator's lessons vary per run: 18 tasks make a repeat near-certain
+    cfg = sim_config(
+        tmp_path, memory={"curator": curator}, loop={"generations": 3, "tasks_per_generation": 6}
+    )
     out = run_experiment(cfg)
     store = RunStore(out.run_dir / "run.db")
     decided = store.curation()
@@ -235,7 +238,7 @@ def test_study_configs_load():
     from pathlib import Path
 
     paths = sorted(Path("configs").glob("[0-9]*.yaml"))
-    assert len(paths) == 8
+    assert len(paths) == 9
     for p in paths:
         cfg = load_config(p)
         assert isinstance(cfg, ExperimentConfig)
