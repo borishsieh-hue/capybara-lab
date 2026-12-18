@@ -22,11 +22,27 @@ from capylab.tracing import Tracer
 T = TypeVar("T", bound=BaseModel)
 
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+_THINK_END = "</think>"
+
+
+def strip_reasoning(text: str) -> str:
+    """Drop a reasoning model's thinking (e.g. DeepSeek-R1) and keep the final answer.
+
+    R1-style templates put ``<think>`` in the prompt, so a reply may hold only the closing
+    tag. Everything up to the last ``</think>`` is thinking. Replies without the tag are
+    returned unchanged, so non-reasoning models are unaffected. Traces keep the raw text.
+    """
+    if _THINK_END in text:
+        return text.rsplit(_THINK_END, 1)[1]
+    return text
 
 
 def extract_json(text: str) -> object:
-    """Parse the reply as JSON: whole text, else a fenced block, else the outermost braces."""
-    text = text.strip()
+    """Parse the reply as JSON: whole text, else a fenced block, else the outermost braces.
+
+    Any reasoning before ``</think>`` is removed first (see ``strip_reasoning``).
+    """
+    text = strip_reasoning(text).strip()
     try:
         return json.loads(text)
     except json.JSONDecodeError:

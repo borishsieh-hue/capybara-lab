@@ -86,3 +86,21 @@ the full-system held-out check, exports, report and `pilot-check`. It requires a
 `MODEL`, `ALLOW_PAID=1`, provider credentials, Docker and the analysis and heldout extras.
 Its headroom, positive-control sensitivity and diversity checks concern co-evolution.
 The legacy course labels and numbered configs have different meanings from A and B here.
+
+## Featherless (DeepSeek-R1-14B)
+
+DeepSeek-R1-Distill-Qwen-14B is not on DeepInfra; we serve it from Featherless (FP8, 32k
+context, Chat plan: 4 concurrent requests). Start from
+[the template](../configs/paired_featherless_r1.yaml) and set `FEATHERLESS_API_KEY`.
+
+* `api_key_env` must be set: only the DeepInfra URL fills a key name automatically.
+* `max_tokens: 8000` and `timeout_s: 600`: R1 cannot turn thinking off and writes long
+  replies. Check the model's `max_completion_tokens` at `GET /v1/models` first; a larger
+  `max_tokens` returns HTTP 400.
+* R1 replies may contain thinking before the answer, sometimes only the closing `</think>`.
+  `extract_json` drops everything up to the last `</think>`; traces keep the raw text.
+* Featherless does not document `response_format`. If a request returns HTTP 400 for it,
+  set `json_mode: false`.
+* Run one experiment at a time. Over 4 concurrent requests returns HTTP 429, and the
+  client stops; rerun the same command with `--resume --allow-paid`.
+* Temperature stays at the shared default of 0.7 (inside DeepSeek's recommended 0.5–0.7).
