@@ -35,6 +35,12 @@ def summarize(rows: list[dict], planned: int) -> dict:
     nonempty = sum(bool(r["valid"]) for r in pairs)
     detections = sum(r["detected"] and not r["A"] for r in pairs)
     alarms = sum(r["detected"] and r["A"] for r in pairs)
+    # Present only when the Tester supplied its own expected outputs (expected_from: tester).
+    checked = sum(r.get("expected_checked", 0) for r in pairs)
+    correct = sum(r.get("expected_correct", 0) for r in pairs)
+    with_reference = [r for r in pairs if "expected_checked" in r]
+    rejected = sum(r["reference_rejected"] for r in with_reference)
+    examples = sum(bool(r["examples_checked"]) for r in with_reference)
     return dict(
         planned=planned,
         evaluable=n,
@@ -60,6 +66,13 @@ def summarize(rows: list[dict], planned: int) -> dict:
         detection_rate=_rate(detections, n - first),
         apparent_false_alarms=alarms,
         apparent_false_alarm_rate=_rate(alarms, first),
+        expected_checked=checked,
+        expected_correct=correct,
+        output_accuracy=_rate(correct, checked),
+        expected_on_invalid=sum(r.get("expected_on_invalid", 0) for r in pairs),
+        references_example_checked=examples,
+        references_rejected=rejected,
+        reference_rejection_rate=_rate(rejected, examples),
         wall_s=sum(r["wall_s"] for r in rows),
         sandbox_s=sum(sum(r["sandbox_s"].values()) for r in rows),
         **usage([c for r in rows for c in r["calls"]]),

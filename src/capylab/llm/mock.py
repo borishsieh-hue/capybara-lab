@@ -218,6 +218,17 @@ def _find_heldout(text: str) -> str | None:
     return None
 
 
+def _with_reference(reply: dict, user: str, name: str) -> dict:
+    """Fixed-task Tester: when asked for a reference, the simulator supplies a correct one."""
+    if "REFERENCE implementation" in user:
+        from capylab.eval.smoke_set import SMOKE_PROBLEMS
+
+        reply["reference"] = next(
+            p.canonical_solution for p in SMOKE_PROBLEMS if p.entry_point == name
+        )
+    return reply
+
+
 class SimulatedLLM:
     model = "simulated"
 
@@ -254,7 +265,8 @@ class SimulatedLLM:
         if user.startswith(
             "Write test INPUTS that would expose bugs in implementations of average."
         ):
-            return json.dumps({"inputs": HELDOUT_TYPICAL["average"] + HELDOUT_EDGE["average"]})
+            reply = {"inputs": HELDOUT_TYPICAL["average"] + HELDOUT_EDGE["average"]}
+            return json.dumps(_with_reference(reply, user, "average"))
         if user.startswith("Fix the previous implementation for all valid inputs. Define average "):
             return json.dumps(
                 {"code": "def average(nums): return sum(nums) / len(nums) if nums else 0."}
@@ -382,4 +394,5 @@ class SimulatedLLM:
         inputs = list(HELDOUT_TYPICAL[name])
         if skill in _skills_in(user):
             inputs += HELDOUT_EDGE[name]
-        return json.dumps({"inputs": inputs, "targets": [skill] * len(inputs)})
+        reply = {"inputs": inputs, "targets": [skill] * len(inputs)}
+        return json.dumps(_with_reference(reply, user, name))

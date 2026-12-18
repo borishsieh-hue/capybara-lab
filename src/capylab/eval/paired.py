@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import doctest
 import json
+import textwrap
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -11,7 +13,7 @@ from dataclasses import asdict, dataclass, field
 from capylab.agents import prompts
 from capylab.config import PairedConfig
 from capylab.eval.heldout import HeldoutProblem
-from capylab.judge import compare_results, failure_feedback
+from capylab.judge import compare_results, failure_feedback, values_equal
 from capylab.llm.base import LLMClient, LLMError, Message
 from capylab.llm.structured import extract_json
 from capylab.sandbox.base import ExecResult, Sandbox
@@ -79,6 +81,63 @@ def _solution(reply: dict) -> str:
         return ""
 
 
+def _reference(reply: dict) -> str:
+    code = reply.get("reference")
+    return code if isinstance(code, str) and 10 <= len(code) <= 6000 else ""
+
+
+EXAMPLES_ENTRY = "_capylab_public_examples"
+_SAME = """
+def _capylab_same(a, b):
+    if isinstance(a, float) or isinstance(b, float):
+        try:
+            return abs(a - b) <= 1e-6 * max(1.0, abs(b))
+        except TypeError:
+            return False
+    return a == b
+"""
+
+
+def public_examples(prompt: str, entry: str) -> list[str]:
+    """Assertions for the worked examples in the public prompt (doctest or ``assert`` lines).
+
+    Only public text is used. Examples that do not call ``entry`` or do not parse are skipped.
+    """
+    checks: list[str] = []
+    try:
+        examples = doctest.DocTestParser().get_examples(prompt)
+    except ValueError:
+        examples = []
+    for ex in examples:
+        # A docstring often closes right after the last expected output: drop the quotes.
+        lines = []
+        for line in ex.want.splitlines():
+            if line.strip().startswith(('"""', "'''")):
+                break
+            lines.append(line)
+        source, want = ex.source.strip(), "\n".join(lines).strip()
+        if entry in source and want:
+            checks.append(f"assert _capylab_same(({source}), ({want}))")
+    for line in prompt.splitlines():
+        line = line.strip()
+        if line.startswith("assert ") and entry in line:
+            checks.append(line)
+    valid = []
+    for check in checks:
+        try:
+            ast.parse(check)
+        except SyntaxError:
+            continue
+        if check not in valid:
+            valid.append(check)
+    return valid
+
+
+def examples_program(reference: str, checks: list[str]) -> str:
+    body = "\n".join(textwrap.indent(c, "    ") for c in checks)
+    return f"{reference}\n{_SAME}\n\ndef {EXAMPLES_ENTRY}():\n{body}\n    return True\n"
+
+
 @dataclass
 class Pair:
     cfg: PairedConfig
@@ -98,12 +157,19 @@ class Pair:
         finally:
             self.role_wall_s[role] = self.role_wall_s.get(role, 0.0) + time.monotonic() - start
 
+    @property
+    def tester_reference(self) -> bool:
+        return self.cfg.expected_from == "tester"
+
     def ask(self, role: str, **context: str) -> dict:
         """One generation per request, including malformed or truncated replies."""
         p, llm = self.problem, self.cfg.llm
+        prompt = prompts.paired_prompt(
+            p.prompt, p.entry_point, role, with_reference=self.tester_reference, **context
+        )
         messages = [
             Message("system", f"{prompts.UNTRUSTED_RULE} {prompts.JSON_RULE}"),
-            Message("user", prompts.paired_prompt(p.prompt, p.entry_point, role, **context)),
+            Message("user", prompt),
         ]
         options = dict(temperature=llm.temperature, max_tokens=llm.max_tokens, seed=self.cfg.seed)
         call = dict(
@@ -156,10 +222,12 @@ class Pair:
         self.trace.event("malformed", role=role)
         return {}
 
-    def execute(self, stage: str, code: str, inputs: list[list]) -> ExecResult:
+    def execute(
+        self, stage: str, code: str, inputs: list[list], entry: str | None = None
+    ) -> ExecResult:
         if not code:
             return ExecResult(load_error="malformed solution")
-        result = self.sandbox.run(code, self.problem.entry_point, inputs)
+        result = self.sandbox.run(code, entry or self.problem.entry_point, inputs)
         self.sandbox_s[stage] = self.sandbox_s.get(stage, 0.0) + result.wall_s
         self.trace.event("execution", stage=stage, result=asdict(result))
         if (result.fatal_error or "").startswith("docker failed") or (
@@ -175,25 +243,80 @@ class Pair:
         result = self.execute(stage, code, valid) if valid else None
         return compare_results(inputs, [], reference, result)
 
-    def interact(self, row: dict) -> None:
-        """The only stopping signal here is from the fixed, generated suite."""
+    def examples_pass(self, reference: str) -> tuple[int, bool]:
+        """Run the Tester's reference on the public worked examples, if the prompt has any."""
+        checks = public_examples(self.problem.prompt, self.problem.entry_point)
+        if not checks:
+            return 0, True
+        result = self.execute(
+            "reference_examples", examples_program(reference, checks), [[]], EXAMPLES_ENTRY
+        )
+        ok = result.usable and result.results[0].ok and result.results[0].value is True
+        return len(checks), ok
+
+    def score_expected(self, row: dict, inputs: list[list], ref: ExecResult) -> None:
+        """Compare the Tester's expected outputs with the canonical ones. Metrics only:
+        nothing computed here reaches a prompt."""
+        if not ref.usable or not any(r.ok for r in ref.results):
+            return
+        oracle = self.execute("oracle_check", self.problem.canonical_solution, inputs)
+        if not oracle.usable:
+            return
+        for mine, true in zip(ref.results, oracle.results, strict=True):
+            if mine.ok and true.ok:
+                row["expected_checked"] += 1
+                row["expected_correct"] += values_equal(mine.value, true.value)
+            elif mine.ok:
+                row["expected_on_invalid"] += 1
+
+    def suite(self, row: dict) -> tuple[list[list], ExecResult]:
+        """The Tester's visible suite and the expected outputs B is shown."""
         p = self.problem
-        with self.timed("initial"):
-            initial = _solution(self.ask("initial"))
-        row.update(initial=initial, terminal=initial, repairs=0, detected=False)
-        self.trace.event("initial", code=initial)
-        with self.timed("tester"):
-            generated, inputs = _inputs(self.ask("tester"), p)
+        reply = self.ask("tester")
+        generated, inputs = _inputs(reply, p)
+        row.update(generated=generated)
+        if not self.tester_reference:
             ref = (
                 self.execute("tester_reference", p.canonical_solution, inputs)
                 if inputs
                 else ExecResult()
             )
+            return inputs, ref
+        reference = _reference(reply)
+        row.update(
+            expected_checked=0,
+            expected_correct=0,
+            expected_on_invalid=0,
+            examples_checked=0,
+            reference_rejected=False,
+        )
+        self.trace.event("reference", code=reference)
+        if not reference or not inputs:
+            return inputs, ExecResult()
+        checked, ok = self.examples_pass(reference)
+        row["examples_checked"] = checked
+        if not ok:
+            row["reference_rejected"] = True
+            return inputs, ExecResult()
+        ref = self.execute("tester_reference", reference, inputs)
+        self.score_expected(row, inputs, ref)
+        return inputs, ref
+
+    def interact(self, row: dict) -> None:
+        """The only stopping signal here is from the fixed, generated suite."""
+        with self.timed("initial"):
+            initial = _solution(self.ask("initial"))
+        row.update(initial=initial, terminal=initial, repairs=0, detected=False)
+        self.trace.event("initial", code=initial)
+        with self.timed("tester"):
+            inputs, ref = self.suite(row)
             valid = sum(r.ok for r in ref.results) if ref.usable else 0
-        row.update(generated=generated, valid=valid)
-        self.trace.event("suite", generated=generated, inputs=inputs, valid=valid)
+        row.update(valid=valid)
+        self.trace.event("suite", generated=row["generated"], inputs=inputs, valid=valid)
         if not valid:
-            row["stop"] = "no_usable_tests"
+            row["stop"] = (
+                "reference_failed_examples" if row.get("reference_rejected") else "no_usable_tests"
+            )
             return
         while True:
             stage = "repair" if row["repairs"] else "initial"

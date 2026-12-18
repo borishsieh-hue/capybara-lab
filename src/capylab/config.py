@@ -105,6 +105,10 @@ class PairedConfig(BaseModel):
     seed: int | None = None
     max_inputs: int | None = Field(None, gt=0)
     max_repairs: int = Field(3, ge=0, le=3)
+    # Where B's visible expected outputs come from. "tester": the Tester writes its own
+    # reference and the sandbox runs it (main protocol, as in the generation loop).
+    # "oracle": the benchmark's canonical solution (upper bound; the Tester never errs).
+    expected_from: Literal["tester", "oracle"] = "tester"
     # Input and output USD per million tokens, supplied together or left unknown.
     rates: tuple[float, float] | None = None
 
