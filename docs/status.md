@@ -1,0 +1,74 @@
+# Project status
+
+Read this first to see where the experiments stand. Newest entry on top. Each entry lists
+what changed, what we found and what is still open.
+
+## 2026-12-21: environment, model profiles, first R1 smoke test (Boris)
+
+### Merged to main
+
+| PR | What it does |
+| --- | --- |
+| #2 | Paired pilot: B's expected outputs come from the Tester's own reference (`expected_from: tester`). **Pilot numbers from 12/13 used the canonical solution (oracle) and are not comparable; rerun on current main.** |
+| #4 | `extract_json` drops reasoning up to the last `</think>`. |
+| #6 | Model profiles in `configs/models/`, `--llm <name>` on `pilot` and `run`, `capylab models --check` (free availability check). See [models.md](models.md). |
+| #7 | `--check` searches by name (`?q=`) when a platform lists only part of its catalogue (Featherless). |
+| #8 | `r1-14b` sets `json_mode: false` (see findings). |
+| #9 | `extract_json` falls back to the last complete JSON object when thinking is unmarked. |
+| #5 | Novita template; superseded by #6 (Novita retired the model). |
+
+Still open: **#3** (typed, role-scoped memory and condition 09). It also contains the fix for
+the flaky `test_curated_run_records_every_decision[rule]`, which fails about 1 run in 10 on
+main.
+
+### Platforms (decided)
+
+| Platform | Models | Notes |
+| --- | --- | --- |
+| DeepInfra | Qwen3.5-9B, Granite 4.2 8B, GPT-OSS-20B | pay per token |
+| Featherless | DeepSeek-R1-14B, Gemma 4 12B (`unsloth/gemma-4-12b-it`) | **pay-as-you-go credits only** |
+| own GPU (to be decided) | DeepSeek-Coder-33B | Ollama or vLLM |
+
+* Novita retired `deepseek/deepseek-r1-distill-qwen-14b` on Jul 1, 2026.
+* Featherless's $25 Chat plan excludes API traffic, background automation and benchmarking.
+* The Gemini API serves Gemma 4 31B and 26B-A4B only, not 12B.
+* Always run `capylab models --check` before a paid run.
+
+Windows setup that works: WSL2 Ubuntu + Docker Desktop (WSL 2 backend, Ubuntu integration on)
++ Python 3.11 via `uv`. The sandbox uses POSIX features, so run everything inside WSL.
+
+### R1 smoke test on Featherless (smoke set, 8 problems)
+
+| Run | Setting | Result |
+| --- | --- | --- |
+| `r1-smoke`, `r1-smoke-2` | `json_mode: true` | **Invalid.** No thinking: 30-230 output tokens per call, no `</think>`, placeholder code such as `{"code": "..."}`, prose instead of a reference. JSON mode forces the first token to be `{`, so R1 skips its thinking. |
+| `r1-smoke-3` | `json_mode: false` | R1 thinks (300-2,500 output tokens per call). A 8/8, B 8/8, about $0.02, 4.5 min. **Only 1 of 8 problems got a Tester suite.** |
+
+Featherless strips the `</think>` tag, so thinking runs into the answer (handled by #9).
+After #9, 6 of 8 Tester replies still fail to parse because they are not valid JSON:
+
+* Python syntax: `'a'`, `10**18`, `float('inf')`
+* invalid JSON: `\n` outside strings, unescaped `\d` and `"""` inside strings
+* no JSON at all: the inputs listed in prose
+* one Tester put expected outputs inside the inputs (`["Hello", 1]`)
+
+Coder replies parse fine (8/8 initial). The problem is the Tester's more complex format.
+
+### Open decision: Tester output format with reasoning models
+
+| Option | What | Note |
+| --- | --- | --- |
+| A | Lenient parsing: repair invalid escapes, accept Python literals (single quotes, `None`, `True`) | Same rule for every model; report the format-error rate per model. Recovers about 3 of the 7 failures. |
+| B | No change | Format failures count as Tester failures; a finding in itself. |
+| C | Tester writes inputs as Python literals, evaluated inside the sandbox | Handles `float('inf')`, `10**18`. Changes the protocol for all models; may also explain the unusable Tester inputs in the 12/13 pilot. |
+
+Proposal: do A now and discuss C. Until then the R1 paired pilot is on hold, because B
+gets almost no Tester suites and equals A.
+
+### Next
+
+* Decide the Tester format (A / B / C).
+* Rerun the 12/13 pilots on current main (Tester-supplied expected outputs).
+* Smoke-test GPT-OSS-20B and check its trace for reasoning, as for R1.
+* Add Featherless `rates` to `configs/models/gemma-4-12b.yaml` before its smoke test.
+* Review PR #3.

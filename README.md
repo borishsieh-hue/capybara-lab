@@ -6,6 +6,8 @@ memory × feedback ablations, and gates on what enters memory.
 
 *Project nickname: Capybara Lab. The Python package and CLI keep the name `capylab`.*
 
+**Where things stand:** [docs/status.md](docs/status.md) (latest findings, open decisions).
+
 The current [paired pilot](docs/pilot.md) evaluates two conditions on fixed problems.
 **A** scores one initial Coder solution. **B** starts with that exact solution and uses
 Tester-generated inputs for up to three repairs. Both have reusable memory disabled.
