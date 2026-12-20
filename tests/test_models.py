@@ -85,6 +85,22 @@ def test_check_finds_a_listed_model(monkeypatch):
     assert seen[0].headers["Authorization"] == "Bearer test-key"
 
 
+def test_check_searches_a_partial_catalogue(monkeypatch):
+    # Featherless lists only part of its catalogue unless asked with ?q=<name>.
+    monkeypatch.setenv("FEATHERLESS_API_KEY", "test-key")
+    seen: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        q = request.url.params.get("q")
+        ids = ["deepseek-ai/DeepSeek-R1-Distill-Qwen-14B"] if q else ["some/popular-model"]
+        return httpx.Response(200, json={"data": [{"id": i} for i in ids]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    assert check(load_profile("r1-14b"), client=client).ok
+    assert seen[1].url.params["q"] == "DeepSeek-R1-Distill-Qwen-14B"
+
+
 def test_check_reports_a_retired_model(monkeypatch):
     monkeypatch.setenv("FEATHERLESS_API_KEY", "test-key")
     result = check(load_profile("r1-14b"), client=_client(ids=("some/other-model",)))

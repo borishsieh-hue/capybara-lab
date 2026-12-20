@@ -115,32 +115,46 @@ def check(profile: Profile, *, client: httpx.Client | None = None) -> CheckResul
             return CheckResult(profile.name, False, f"{cfg.api_key_env} is not set")
         headers["Authorization"] = f"Bearer {key}"
     url = cfg.base_url.rstrip("/") + "/models"
+    want = cfg.model or ""
     own = client is None
     http = client or httpx.Client(timeout=30.0)
     try:
-        response = http.get(url, headers=headers)
+        status, ids = _list(http, url, headers, None)
+        if status == 200 and not _listed(ids, want):
+            # Large catalogues (Featherless) return a partial list; search by name instead.
+            # Platforms that ignore the parameter return the same list again.
+            status, ids = _list(http, url, headers, {"q": want.rsplit("/", 1)[-1]})
     except httpx.HTTPError as exc:
         return CheckResult(profile.name, False, f"cannot reach {url} ({type(exc).__name__})")
     finally:
         if own:
             http.close()
-    if response.status_code in (401, 403):
-        return CheckResult(profile.name, False, f"HTTP {response.status_code}: key rejected")
-    if response.status_code != 200:
-        return CheckResult(profile.name, False, f"HTTP {response.status_code} from {url}")
-    try:
-        body = response.json()
-    except ValueError:
+    if status in (401, 403):
+        return CheckResult(profile.name, False, f"HTTP {status}: key rejected")
+    if status == -1:
         return CheckResult(profile.name, False, "the /models reply is not JSON")
-    items = body.get("data", body) if isinstance(body, dict) else body
-    ids = (
-        {str(m.get("id", "")) for m in items if isinstance(m, dict)}
-        if isinstance(items, list)
-        else set()
-    )
-    want = cfg.model or ""
-    if any(i == want or i.endswith("/" + want) for i in ids):
+    if status != 200:
+        return CheckResult(profile.name, False, f"HTTP {status} from {url}")
+    if _listed(ids, want):
         return CheckResult(profile.name, True, "listed")
     if not ids:
         return CheckResult(profile.name, False, "the platform returned no model list")
     return CheckResult(profile.name, False, f"{want} is not listed on this platform")
+
+
+def _list(http: httpx.Client, url: str, headers: dict, params: dict | None) -> tuple[int, set[str]]:
+    response = http.get(url, headers=headers, params=params)
+    if response.status_code != 200:
+        return response.status_code, set()
+    try:
+        body = response.json()
+    except ValueError:
+        return -1, set()
+    items = body.get("data", body) if isinstance(body, dict) else body
+    if not isinstance(items, list):
+        return 200, set()
+    return 200, {str(m.get("id", "")) for m in items if isinstance(m, dict)}
+
+
+def _listed(ids: set[str], want: str) -> bool:
+    return any(i == want or i.endswith("/" + want) for i in ids)
