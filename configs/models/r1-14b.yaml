@@ -1,0 +1,14 @@
+# DeepSeek-R1-Distill-Qwen-14B on Featherless, pay-as-you-go (FP8, 32k context).
+# Group a: thinking cannot be turned off; extract_json drops everything before </think>.
+# Not on Novita (retired Jul 1, 2026). Featherless's $25 Chat plan excludes API and
+# benchmark use, so use pay-as-you-go credits.
+platform: Featherless
+group: a
+rates: [0.431, 1.12]
+llm:
+  provider: openai_compat
+  base_url: https://api.featherless.ai/v1
+  api_key_env: FEATHERLESS_API_KEY
+  model: deepseek-ai/DeepSeek-R1-Distill-Qwen-14B
+  max_tokens: 8000
+  timeout_s: 600

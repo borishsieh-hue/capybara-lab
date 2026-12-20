@@ -32,6 +32,9 @@ def pilot(
     dry_run: bool = typer.Option(False, help="Validate settings without loading data or clients"),
     resume: bool = typer.Option(False, help="Continue a matching checkpoint"),
     allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+    llm: str | None = typer.Option(
+        None, help="Model profile from configs/models (see `capylab models`)"
+    ),
 ) -> None:
     """Fixed-problem Coder-only and Coder + Tester baseline."""
     import subprocess
@@ -45,6 +48,12 @@ def pilot(
 
     try:
         data = yaml.safe_load(config.read_text(encoding="utf-8")) if config else {}
+        if llm is not None:
+            from capylab.models import apply_profile, load_profile
+
+            if not isinstance(data, dict):
+                raise ValueError("Expected a YAML mapping")
+            data = apply_profile(data, load_profile(llm), with_rates=True)
         if mock:
             if not isinstance(data, dict):
                 raise ValueError("Expected a YAML mapping")
@@ -54,7 +63,8 @@ def pilot(
         cfg = PairedConfig.model_validate(data)
         if dry_run:
             typer.echo(
-                f"Dry run: {cfg.llm.provider}, {cfg.sandbox.backend}, "
+                f"Dry run: {cfg.llm.provider}"
+                f"{' ' + cfg.llm.model if cfg.llm.model else ''}, {cfg.sandbox.backend}, "
                 f"up to {cfg.max_repairs} repairs. No calls or writes."
             )
             return
@@ -80,6 +90,9 @@ def pilot(
 def run(
     config: Path = typer.Argument(..., exists=True, help="Experiment YAML (configs/*.yaml)"),
     model: str | None = typer.Option(None, help="Override llm.model"),
+    llm: str | None = typer.Option(
+        None, help="Model profile from configs/models (see `capylab models`)"
+    ),
     name_prefix: str = typer.Option("", help="Prefix the run name"),
     seed: int | None = typer.Option(None, help="Override the seed"),
     generations: int | None = typer.Option(None, help="Override loop.generations"),
@@ -90,12 +103,20 @@ def run(
     from capylab.config import load_config
     from capylab.loop import run_experiment
 
-    cfg = load_config(
-        config,
-        seed=seed,
-        output_dir=output_dir,
-        **{"llm.model": model, "loop.generations": generations, "loop.tasks_per_generation": tasks},
-    )
+    try:
+        cfg = load_config(
+            config,
+            llm=llm,
+            seed=seed,
+            output_dir=output_dir,
+            **{
+                "llm.model": model,
+                "loop.generations": generations,
+                "loop.tasks_per_generation": tasks,
+            },
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from None
     cfg.name = name_prefix + cfg.name
     outcome = run_experiment(cfg)
     typer.echo(
@@ -105,6 +126,44 @@ def run(
         typer.echo(
             f"Review pending lessons with:  capylab review {outcome.run_dir}   then run the same command again."
         )
+
+
+@app.command("models")
+def models_cmd(
+    names: list[str] | None = typer.Argument(None, help="Profiles to show; default all"),
+    check: bool = typer.Option(
+        False, help="Ask each platform whether the model is listed (free: no completion)"
+    ),
+) -> None:
+    """List model profiles (configs/models), the key each needs, and optionally check them."""
+    import os
+
+    from capylab.models import available, load_profile
+    from capylab.models import check as check_profile
+
+    chosen = names or available()
+    if not chosen:
+        raise typer.BadParameter("no model profiles found under configs/models")
+    failed = False
+    for name in chosen:
+        try:
+            prof = load_profile(name)
+        except ValueError as exc:
+            typer.echo(f"{name:<20} ERROR  {exc}")
+            failed = True
+            continue
+        key = prof.key_env or "-"
+        key_state = "set" if prof.key_env and os.environ.get(prof.key_env) else "missing"
+        if not prof.key_env:
+            key_state = "not needed"
+        line = f"{prof.name:<20} {prof.platform:<18} {prof.model:<44} {key} ({key_state})"
+        if check:
+            result = check_profile(prof)
+            line += f"  -> {'OK' if result.ok else 'FAIL'}: {result.detail}"
+            failed = failed or not result.ok
+        typer.echo(line)
+    if check and failed:
+        raise typer.Exit(1)
 
 
 @app.command()

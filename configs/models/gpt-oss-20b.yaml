@@ -1,0 +1,12 @@
+# GPT-OSS-20B on DeepInfra. Group a: reasoning cannot be turned off; lowest effort is "low".
+platform: DeepInfra
+group: a
+rates: [0.03, 0.14]
+llm:
+  provider: openai_compat
+  base_url: https://api.deepinfra.com/v1/openai
+  api_key_env: DEEPINFRA_API_KEY
+  model: openai/gpt-oss-20b
+  max_tokens: 4000
+  parameters:
+    reasoning_effort: low

@@ -230,8 +230,15 @@ class ExperimentConfig(BaseModel):
         return self.memory.retrieval != RetrievalMode.NONE
 
 
-def load_config(path: str | Path, **overrides: object) -> ExperimentConfig:
+def load_config(
+    path: str | Path, *, llm: str | None = None, **overrides: object
+) -> ExperimentConfig:
+    """Load an experiment YAML. ``llm`` names a model profile (``configs/models/<name>.yaml``)."""
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    if llm is not None:
+        from capylab.models import apply_profile, load_profile
+
+        data = apply_profile(data, load_profile(llm), with_rates=False)
     for dotted, value in overrides.items():
         if value is None:
             continue

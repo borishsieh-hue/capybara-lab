@@ -1,0 +1,11 @@
+# Qwen3.5-9B on DeepInfra. Group b: thinking off.
+platform: DeepInfra
+group: b
+rates: [0.10, 0.15]   # USD per 1M input and output tokens
+llm:
+  provider: openai_compat
+  base_url: https://api.deepinfra.com/v1/openai
+  api_key_env: DEEPINFRA_API_KEY
+  model: Qwen/Qwen3.5-9B
+  parameters:
+    chat_template_kwargs: {enable_thinking: false}
