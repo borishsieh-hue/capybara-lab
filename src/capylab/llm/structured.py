@@ -38,7 +38,8 @@ def strip_reasoning(text: str) -> str:
 
 
 def extract_json(text: str) -> object:
-    """Parse the reply as JSON: whole text, else a fenced block, else the outermost braces.
+    """Parse the reply as JSON: whole text, else a fenced block, else the outermost braces,
+    else the last complete JSON object in the text.
 
     Any reasoning before ``</think>`` is removed first (see ``strip_reasoning``).
     """
@@ -55,8 +56,36 @@ def extract_json(text: str) -> object:
             pass
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end > start:
-        return json.loads(text[start : end + 1])
+        try:
+            return json.loads(text[start : end + 1])
+        except json.JSONDecodeError:
+            pass
+    last = _last_object(text)
+    if last is not None:
+        return last
     raise json.JSONDecodeError("no JSON object found", text, 0)
+
+
+def _last_object(text: str) -> dict | None:
+    """The last top-level JSON object in free text.
+
+    Some platforms strip R1's ``</think>`` tag, so the thinking (with code drafts and
+    braces) runs straight into the final JSON answer. The answer comes last. Only reached
+    when the earlier rules fail, so replies they already parse are unaffected.
+    """
+    decoder = json.JSONDecoder()
+    found = None
+    i = text.find("{")
+    while i != -1:
+        try:
+            obj, end = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(obj, dict):
+            found = obj
+        i = text.find("{", end)
+    return found
 
 
 def _format_validation_error(exc: ValidationError) -> list[str]:
