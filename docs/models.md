@@ -40,6 +40,9 @@ nothing: it reads the platform's `/models` list and sends no completion.
 * **Featherless:** use pay-as-you-go credits. The flat $25 Chat plan excludes API traffic,
   background automation and benchmarking. Replies from R1 may contain thinking before the
   answer; `extract_json` drops everything up to the last `</think>`.
+* **JSON mode and reasoning models:** `response_format: json_object` forces the reply to
+  start with `{`, so a model that thinks first (R1) skips its thinking. `r1-14b` sets
+  `json_mode: false`. Check every reasoning model's smoke trace for its thinking.
 * **Gemma 4 12B:** the Gemini API serves only Gemma 4 31B and 26B-A4B, so 12B comes from
   Featherless (Unsloth's upload of Google's weights, FP8). Add its `rates` before a paid run.
 * **Thinking:** Group b runs with thinking off; confirm in the smoke test that each switch

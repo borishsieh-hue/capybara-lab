@@ -128,3 +128,8 @@ def test_check_reports_a_rejected_key(monkeypatch):
 def test_local_server_needs_no_key():
     ids = ("deepseek-coder:33b-instruct-q8_0",)
     assert check(load_profile("deepseek-coder-33b"), client=_client(ids=ids)).ok
+
+
+def test_r1_keeps_its_thinking():
+    # JSON mode forces the first token to be "{", which removes R1's <think> block.
+    assert load_profile("r1-14b").llm["json_mode"] is False
