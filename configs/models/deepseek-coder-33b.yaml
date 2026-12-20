@@ -1,0 +1,10 @@
+# DeepSeek-Coder-33B-Instruct on a GPU we run ourselves (Ollama or vLLM). To be decided.
+# Replace base_url with the server's OpenAI-compatible address. A local Ollama server
+# needs no key, so api_key_env is left unset.
+platform: Own GPU (Ollama)
+group: a
+llm:
+  provider: openai_compat
+  base_url: http://localhost:11434/v1
+  model: deepseek-coder:33b-instruct-q8_0
+  max_tokens: 4000

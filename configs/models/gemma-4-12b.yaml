@@ -1,0 +1,13 @@
+# Gemma 4 12B on Featherless, pay-as-you-go (Unsloth's upload of Google's weights, FP8).
+# The Gemini API serves only Gemma 4 31B and 26B-A4B, not 12B.
+# Group b: thinking off. Confirm in the smoke test that the switch below takes effect.
+# Rates unknown until checked on the model page; add them before a paid run.
+platform: Featherless
+group: b
+llm:
+  provider: openai_compat
+  base_url: https://api.featherless.ai/v1
+  api_key_env: FEATHERLESS_API_KEY
+  model: unsloth/gemma-4-12b-it
+  parameters:
+    chat_template_kwargs: {enable_thinking: false}

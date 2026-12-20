@@ -1,0 +1,10 @@
+# Granite 4.2 8B on DeepInfra. Group b.
+# IBM calls it a reasoning model; confirm in the smoke test that replies carry no thinking.
+platform: DeepInfra
+group: b
+rates: [0.06, 0.25]
+llm:
+  provider: openai_compat
+  base_url: https://api.deepinfra.com/v1/openai
+  api_key_env: DEEPINFRA_API_KEY
+  model: ibm-granite/granite-4.2-8b

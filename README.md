@@ -10,6 +10,8 @@ The current [paired pilot](docs/pilot.md) evaluates two conditions on fixed prob
 **A** scores one initial Coder solution. **B** starts with that exact solution and uses
 Tester-generated inputs for up to three repairs. Both have reusable memory disabled.
 The [evaluation protocol](docs/evaluation.md) explains how to interpret the paired results.
+Each model has a profile in `configs/models/`; switch with `--llm <name>` and run
+`capylab models --check` before paid runs. See [models and platforms](docs/models.md).
 
 The separate co-evolution workflow lets the Tester propose Python tasks, reference
 solutions and adversarial inputs. Both roles may propose lessons for later generations.

@@ -87,23 +87,9 @@ the full-system held-out check, exports, report and `pilot-check`. It requires a
 Its headroom, positive-control sensitivity and diversity checks concern co-evolution.
 The legacy course labels and numbered configs have different meanings from A and B here.
 
-## Novita (DeepSeek-R1-14B)
+## Choosing a model
 
-DeepSeek-R1-Distill-Qwen-14B is not on DeepInfra; we serve it from Novita, billed per token
-($0.15 per 1M input and output tokens, 32k context, 16k max output). Start from
-[the template](../configs/paired_novita_r1.yaml) and set `NOVITA_API_KEY`.
-We do not use Featherless: its flat $25 Chat plan excludes API traffic, background
-automation and benchmarking, and its pay-as-you-go rate for this model is several times
-higher.
-
-* `api_key_env` must be set: only the DeepInfra URL fills a key name automatically.
-* `max_tokens: 8000` and `timeout_s: 600`: R1 cannot turn thinking off and writes long
-  replies.
-* Before the first run, check that `deepseek/deepseek-r1-distill-qwen-14b` is listed at
-  `GET https://api.novita.ai/openai/v1/models`.
-* R1 replies may contain thinking before the answer, sometimes only the closing `</think>`.
-  `extract_json` drops everything up to the last `</think>`; traces keep the raw text.
-* Novita supports `response_format: {"type": "json_object"}`, so `json_mode` stays on.
-* Rate limits depend on the account's top-up tier. On HTTP 429 the client stops; rerun the
-  same command with `--resume --allow-paid`. Run one experiment at a time.
-* Temperature stays at the shared default of 0.7 (inside DeepSeek's recommended 0.5–0.7).
+Pass a model profile with `--llm` (see [models.md](models.md)), for example
+`capylab pilot --config configs/paired.yaml --llm r1-14b --out runs/r1-smoke --allow-paid`.
+Run `capylab models --check` first: it confirms the model is still listed on its platform
+without paying for a completion.
