@@ -3,6 +3,38 @@
 Read this first to see where the experiments stand. Newest entry on top. Each entry lists
 what changed, what we found and what is still open.
 
+## 2026-12-21 (afternoon): every model smoke-tested; parser and platform fixes (Boris)
+
+Results table and per-model notes: [results/smoke-2026-12-21.md](results/smoke-2026-12-21.md).
+
+| Model | Profile | Platform | Smoke | Ready for the pilot? |
+| --- | --- | --- | --- | --- |
+| Qwen3.5-9B | `qwen3.5-9b` | DeepInfra | A 6/8 -> B 7/8, all replies parsed | yes |
+| Granite 4.2 8B | `granite-4.2-8b` | DeepInfra | A 7/8 -> B 7/8, all replies parsed | yes |
+| GPT-OSS-20B | `gpt-oss-20b` | DeepInfra | A 8/8 -> B 8/8, all replies parsed | yes |
+| DeepSeek-R1-14B | `r1-14b` | Featherless | A 8/8 -> B 8/8, Tester parsed 6/8 | yes, with low valid-input rate |
+| Gemma 4 12B | `gemma-4-12b` | SiliconFlow | not yet (Featherless copy was at capacity) | after its smoke test |
+| DeepSeek-Coder-33B | `deepseek-coder-33b` | own GPU | not planned yet | GPU undecided |
+
+Merged since the morning entry:
+
+| PR | What it does |
+| --- | --- |
+| #12 | `granite-4.2-8b`: thinking off (`enable_thinking: false`); `--check` notes that platform model lists can be incomplete (DeepInfra omits Granite although it serves it). |
+| #13 | Issue #11, option A: lenient JSON repair, used only when the strict rules fail. `parse_quality()` and `scripts/format_report.py` report strict / repaired / failed per role. Gemma rates. |
+| #14 | `llm.retry_429` (default 0, unchanged behaviour): wait and retry only on HTTP 429. On for the Featherless profiles. |
+
+Open:
+
+* **#15** (Gemma 4 12B on SiliconFlow, official weights, $0.10 / $0.30): waiting to merge, then
+  a smoke test with `SILICONFLOW_API_KEY`.
+* **Valid Tester inputs are 33-59% for every model** (finding 2 in the results file). Next.
+* **Chitse ran A, B and a memory condition (C) today.** Before using C: confirm the lessons come
+  from a training-phase snapshot that stays frozen during evaluation (not written on the same
+  HumanEval problems), confirm the run included PR #2 (`git log` shows `47662a0` or later),
+  and push the code as a PR. Paired C is not on main yet.
+* PR #3 still needs review; it also fixes the flaky curator test.
+
 ## 2026-12-21: environment, model profiles, first R1 smoke test (Boris)
 
 ### Merged to main
