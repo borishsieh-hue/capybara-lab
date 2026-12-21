@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -60,12 +61,44 @@ def _api_key(env: str | None) -> str | None:
     return key
 
 
-def _post(http: httpx.Client, url: str, body: dict, headers: dict) -> dict:
-    # Never include provider errors, request headers or transport exceptions in logs.
+def _retry_after(response: httpx.Response, attempt: int) -> float:
+    """Seconds to wait after a 429: the platform's hint, else exponential backoff (1-60 s)."""
+    hint: object = response.headers.get("retry-after")
+    if hint is None:
+        try:
+            error = response.json().get("error", {})
+            hint = error.get("retry_after") if isinstance(error, dict) else None
+        except (ValueError, AttributeError):
+            hint = None
     try:
-        response = http.post(url, json=body, headers=headers)
-    except httpx.HTTPError as exc:
-        raise LLMError(f"transport failure ({type(exc).__name__})", "transport") from None
+        wait = float(hint) if hint is not None else 2.0 ** (attempt + 1)
+    except (TypeError, ValueError):
+        wait = 2.0 ** (attempt + 1)
+    return min(max(wait, 1.0), 60.0)
+
+
+def _post(
+    http: httpx.Client,
+    url: str,
+    body: dict,
+    headers: dict,
+    *,
+    retry_429: int = 0,
+    sleep: Callable[[float], None] | None = None,
+) -> dict:
+    # Never include provider errors, request headers or transport exceptions in logs.
+    attempt = 0
+    while True:
+        try:
+            response = http.post(url, json=body, headers=headers)
+        except httpx.HTTPError as exc:
+            raise LLMError(f"transport failure ({type(exc).__name__})", "transport") from None
+        if response.status_code == 429 and attempt < retry_429:
+            # Rejected, not processed (e.g. Featherless "capacity_exhausted"): safe to retry.
+            (sleep or time.sleep)(_retry_after(response, attempt))
+            attempt += 1
+            continue
+        break
     if response.status_code != 200:
         raise LLMError(f"HTTP {response.status_code}", f"http_{response.status_code}")
     try:
@@ -107,8 +140,10 @@ class OpenAICompatClient:
         timeout_s: float,
         json_mode: bool = True,
         parameters: dict | None = None,
+        retry_429: int = 0,
     ):
         self.model = model
+        self.retry_429 = retry_429
         self.base_url = base_url.rstrip("/")
         self.api_key = _api_key(api_key_env)
         self.json_mode = json_mode
@@ -138,7 +173,13 @@ class OpenAICompatClient:
         if self.json_mode:
             body["response_format"] = {"type": "json_object"}
         started = time.monotonic()
-        data = _post(self._http, f"{self.base_url}/chat/completions", body, headers)
+        data = _post(
+            self._http,
+            f"{self.base_url}/chat/completions",
+            body,
+            headers,
+            retry_429=self.retry_429,
+        )
         try:
             choice = data["choices"][0]
             content = choice["message"]["content"]
@@ -214,7 +255,13 @@ def make_client(cfg) -> LLMClient:  # cfg: capylab.config.LLMConfig
         raise LLMError("set llm.model explicitly for live inference")
     if cfg.provider == "openai_compat":
         return OpenAICompatClient(
-            cfg.model, cfg.base_url, cfg.api_key_env, cfg.timeout_s, cfg.json_mode, cfg.parameters
+            cfg.model,
+            cfg.base_url,
+            cfg.api_key_env,
+            cfg.timeout_s,
+            cfg.json_mode,
+            cfg.parameters,
+            retry_429=cfg.retry_429,
         )
     if cfg.provider == "anthropic":
         return AnthropicClient(cfg.model, cfg.api_key_env, cfg.timeout_s, cfg.parameters)

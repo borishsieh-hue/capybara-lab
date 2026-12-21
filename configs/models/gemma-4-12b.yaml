@@ -13,3 +13,4 @@ llm:
   model: unsloth/gemma-4-12b-it
   parameters:
     chat_template_kwargs: {enable_thinking: false}
+  retry_429: 8   # Featherless answers 429 capacity_exhausted when a model is busy

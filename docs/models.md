@@ -58,7 +58,10 @@ nothing: it reads the platform's `/models` list and sends no completion.
 * **Thinking:** Group b runs with thinking off (Granite 4.2 thinks by default); confirm in the smoke test that each switch
   takes effect. Group a (GPT-OSS-20B, R1) cannot turn reasoning fully off.
 * **Own GPU:** set `base_url` in `deepseek-coder-33b.yaml` to the server's address.
-* On HTTP 429 the client stops; rerun the same command with `--resume --allow-paid`.
+* On HTTP 429 the client stops by default; rerun the same command with `--resume --allow-paid`.
+  The Featherless profiles set `retry_429: 8`: Featherless answers 429 `capacity_exhausted`
+  when a model is busy, rejects the request without processing it and bills only successful
+  requests, so the client waits (the platform's hint, else 2-60 s backoff) and retries.
 
 To add a model, copy a profile, change `model`, `base_url`, `api_key_env` and `rates`, then
 run `capylab models <name> --check`.

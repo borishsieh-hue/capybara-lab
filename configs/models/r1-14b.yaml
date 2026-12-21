@@ -16,3 +16,4 @@ llm:
   max_tokens: 8000
   timeout_s: 600
   json_mode: false
+  retry_429: 8   # Featherless answers 429 capacity_exhausted when a model is busy
