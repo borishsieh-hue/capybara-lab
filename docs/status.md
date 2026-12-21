@@ -5,7 +5,7 @@ what changed, what we found and what is still open.
 
 ## 2026-12-21 (afternoon): every model smoke-tested; parser and platform fixes (Boris)
 
-Results table and per-model notes: [results/smoke-2026-12-21.md](results/smoke-2026-12-21.md).
+Results table and per-model notes: [smoke-2026-12-21.md](smoke-2026-12-21.md).
 
 | Model | Profile | Platform | Smoke | Ready for the pilot? |
 | --- | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ Open:
 
 * **#15** (Gemma 4 12B on SiliconFlow, official weights, $0.10 / $0.30): waiting to merge, then
   a smoke test with `SILICONFLOW_API_KEY`.
-* **Valid Tester inputs are 33-59% for every model** (finding 2 in the results file). Next.
+* **Valid Tester inputs are 33-59% for every model** (finding 2 in smoke-2026-12-21.md). Next.
 * **Chitse ran A, B and a memory condition (C) today.** Before using C: confirm the lessons come
   from a training-phase snapshot that stays frozen during evaluation (not written on the same
   HumanEval problems), confirm the run included PR #2 (`git log` shows `47662a0` or later),
