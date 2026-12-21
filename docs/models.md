@@ -43,12 +43,25 @@ nothing: it reads the platform's `/models` list and sends no completion.
 * **JSON mode and reasoning models:** `response_format: json_object` forces the reply to
   start with `{`, so a model that thinks first (R1) skips its thinking. `r1-14b` sets
   `json_mode: false`. Check every reasoning model's smoke trace for its thinking.
+* **Lenient parsing (issue #11, option A):** if a reply fails the strict JSON rules,
+  `extract_json` repairs common slips in the last `{...}` block (`\n` between items, bad
+  escapes such as `\d`, raw newlines, Python literals). Expressions (`10**18`,
+  `float('inf')`) and prose stay malformed. The rule is the same for every model. Report
+  each model's share of repaired and failed replies:
+  `python scripts/format_report.py runs/<run> ...`.
 * **Gemma 4 12B:** the Gemini API serves only Gemma 4 31B and 26B-A4B, so 12B comes from
-  Featherless (Unsloth's upload of Google's weights, FP8). Add its `rates` before a paid run.
-* **Thinking:** Group b runs with thinking off; confirm in the smoke test that each switch
+  Featherless (Unsloth's upload of Google's weights, FP8) at $1.2 / $4.8 per 1M tokens,
+  10-30x the DeepInfra models.
+* **Model lists are incomplete:** DeepInfra's and Featherless's `/models` lists omit some
+  served models (Granite 4.2 8B on DeepInfra). `--check` searches by name where the platform
+  supports it; otherwise a smoke run confirms.
+* **Thinking:** Group b runs with thinking off (Granite 4.2 thinks by default); confirm in the smoke test that each switch
   takes effect. Group a (GPT-OSS-20B, R1) cannot turn reasoning fully off.
 * **Own GPU:** set `base_url` in `deepseek-coder-33b.yaml` to the server's address.
-* On HTTP 429 the client stops; rerun the same command with `--resume --allow-paid`.
+* On HTTP 429 the client stops by default; rerun the same command with `--resume --allow-paid`.
+  The Featherless profiles set `retry_429: 8`: Featherless answers 429 `capacity_exhausted`
+  when a model is busy, rejects the request without processing it and bills only successful
+  requests, so the client waits (the platform's hint, else 2-60 s backoff) and retries.
 
 To add a model, copy a profile, change `model`, `base_url`, `api_key_env` and `rates`, then
 run `capylab models <name> --check`.

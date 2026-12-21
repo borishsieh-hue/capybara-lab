@@ -47,6 +47,9 @@ class LLMConfig(BaseModel):
     max_tokens: int = Field(1500, gt=0)
     timeout_s: float = Field(120.0, gt=0)
     json_mode: bool = True
+    # Retries after HTTP 429. The platform rejected the request without processing it, so a
+    # retry cannot bill twice. 0 keeps the default: stop the run and resume it later.
+    retry_429: int = Field(0, ge=0, le=20)
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
     mock_script: str | None = None
 
