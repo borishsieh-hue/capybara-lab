@@ -43,8 +43,15 @@ nothing: it reads the platform's `/models` list and sends no completion.
 * **JSON mode and reasoning models:** `response_format: json_object` forces the reply to
   start with `{`, so a model that thinks first (R1) skips its thinking. `r1-14b` sets
   `json_mode: false`. Check every reasoning model's smoke trace for its thinking.
+* **Lenient parsing (issue #11, option A):** if a reply fails the strict JSON rules,
+  `extract_json` repairs common slips in the last `{...}` block (`\n` between items, bad
+  escapes such as `\d`, raw newlines, Python literals). Expressions (`10**18`,
+  `float('inf')`) and prose stay malformed. The rule is the same for every model. Report
+  each model's share of repaired and failed replies:
+  `python scripts/format_report.py runs/<run> ...`.
 * **Gemma 4 12B:** the Gemini API serves only Gemma 4 31B and 26B-A4B, so 12B comes from
-  Featherless (Unsloth's upload of Google's weights, FP8). Add its `rates` before a paid run.
+  Featherless (Unsloth's upload of Google's weights, FP8) at $1.2 / $4.8 per 1M tokens,
+  10-30x the DeepInfra models.
 * **Model lists are incomplete:** DeepInfra's and Featherless's `/models` lists omit some
   served models (Granite 4.2 8B on DeepInfra). `--check` searches by name where the platform
   supports it; otherwise a smoke run confirms.
