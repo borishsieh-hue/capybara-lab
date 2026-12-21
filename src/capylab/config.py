@@ -79,6 +79,7 @@ class LLMConfig(BaseModel):
             "presence_penalty",
             "stop",
             "thinking",
+            "enable_thinking",  # SiliconFlow: top-level thinking switch
         }
         if sanitize(self.parameters, self.api_key_env) != self.parameters:
             raise ValueError("credentials are not permitted in model parameters")

@@ -1,16 +1,16 @@
-# Gemma 4 12B on Featherless, pay-as-you-go (Unsloth's upload of Google's weights, FP8).
-# The Gemini API serves only Gemma 4 31B and 26B-A4B, not 12B.
-# Group b: thinking off. Confirm in the smoke test that the switch below takes effect.
-# Featherless pay-as-you-go price (model page, Dec 21): $1.2 in / $4.8 out per 1M tokens,
-# 10-30x the DeepInfra models. A full generation-loop run costs roughly $12.
-platform: Featherless
+# Gemma 4 12B on SiliconFlow, serverless (Google's official weights, google/gemma-4-12B-it, FP8).
+# The Gemini API serves only Gemma 4 31B and 26B-A4B; Featherless's copy was at capacity on
+# every call (see gemma-4-12b-featherless). SiliconFlow price (model page, Dec 21): $0.10 in /
+# $0.30 out per 1M tokens.
+# Group b: thinking off with SiliconFlow's top-level enable_thinking switch. Confirm in the
+# smoke test that replies carry no thinking.
+platform: SiliconFlow
 group: b
-rates: [1.2, 4.8]
+rates: [0.10, 0.30]
 llm:
   provider: openai_compat
-  base_url: https://api.featherless.ai/v1
-  api_key_env: FEATHERLESS_API_KEY
-  model: unsloth/gemma-4-12b-it
+  base_url: https://api.siliconflow.com/v1
+  api_key_env: SILICONFLOW_API_KEY
+  model: google/gemma-4-12B-it
   parameters:
-    chat_template_kwargs: {enable_thinking: false}
-  retry_429: 8   # Featherless answers 429 capacity_exhausted when a model is busy
+    enable_thinking: false

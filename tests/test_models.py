@@ -136,14 +136,16 @@ def test_r1_keeps_its_thinking():
 
 
 def test_group_b_profiles_turn_thinking_off():
-    for name in ("qwen3.5-9b", "granite-4.2-8b", "gemma-4-12b"):
+    for name in ("qwen3.5-9b", "granite-4.2-8b", "gemma-4-12b-featherless"):
         kwargs = load_profile(name).llm["parameters"]["chat_template_kwargs"]
         assert kwargs == {"enable_thinking": False}, name
+    # SiliconFlow takes the switch as a top-level parameter.
+    assert load_profile("gemma-4-12b").llm["parameters"] == {"enable_thinking": False}
 
 
 def test_featherless_profiles_retry_busy_models():
     from capylab.config import LLMConfig
 
-    for name in ("r1-14b", "gemma-4-12b"):
+    for name in ("r1-14b", "gemma-4-12b-featherless"):
         assert LLMConfig.model_validate(load_profile(name).llm).retry_429 > 0
     assert LLMConfig.model_validate(load_profile("qwen3.5-9b").llm).retry_429 == 0

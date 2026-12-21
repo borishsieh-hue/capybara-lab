@@ -23,7 +23,8 @@ nothing: it reads the platform's `/models` list and sends no completion.
 | `granite-4.2-8b` | ibm-granite/granite-4.2-8b | DeepInfra | b | `DEEPINFRA_API_KEY` |
 | `gpt-oss-20b` | openai/gpt-oss-20b | DeepInfra | a | `DEEPINFRA_API_KEY` |
 | `r1-14b` | deepseek-ai/DeepSeek-R1-Distill-Qwen-14B | Featherless | a | `FEATHERLESS_API_KEY` |
-| `gemma-4-12b` | unsloth/gemma-4-12b-it | Featherless | b | `FEATHERLESS_API_KEY` |
+| `gemma-4-12b` | google/gemma-4-12B-it | SiliconFlow | b | `SILICONFLOW_API_KEY` |
+| `gemma-4-12b-featherless` | unsloth/gemma-4-12b-it | Featherless (at capacity on Dec 21) | b | `FEATHERLESS_API_KEY` |
 | `deepseek-coder-33b` | deepseek-coder:33b-instruct-q8_0 | own GPU (Ollama) | a | none |
 
 ## How a profile is merged
@@ -49,9 +50,11 @@ nothing: it reads the platform's `/models` list and sends no completion.
   `float('inf')`) and prose stay malformed. The rule is the same for every model. Report
   each model's share of repaired and failed replies:
   `python scripts/format_report.py runs/<run> ...`.
-* **Gemma 4 12B:** the Gemini API serves only Gemma 4 31B and 26B-A4B, so 12B comes from
-  Featherless (Unsloth's upload of Google's weights, FP8) at $1.2 / $4.8 per 1M tokens,
-  10-30x the DeepInfra models.
+* **Gemma 4 12B:** the Gemini API serves only Gemma 4 31B and 26B-A4B. SiliconFlow serves
+  Google's official weights (FP8) at $0.10 / $0.30 per 1M tokens; thinking is switched off
+  with its top-level `enable_thinking` parameter. Featherless's Unsloth copy ($1.2 / $4.8)
+  answered `capacity_exhausted` on every call on Dec 21 and is kept as
+  `gemma-4-12b-featherless`.
 * **Model lists are incomplete:** DeepInfra's and Featherless's `/models` lists omit some
   served models (Granite 4.2 8B on DeepInfra). `--check` searches by name where the platform
   supports it; otherwise a smoke run confirms.
