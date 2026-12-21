@@ -24,15 +24,19 @@ Merged since the morning entry:
 | #13 | Issue #11, option A: lenient JSON repair, used only when the strict rules fail. `parse_quality()` and `scripts/format_report.py` report strict / repaired / failed per role. Gemma rates. |
 | #14 | `llm.retry_429` (default 0, unchanged behaviour): wait and retry only on HTTP 429. On for the Featherless profiles. |
 
+Also merged: **#15** (Gemma 4 12B on SiliconFlow, official weights, $0.10 / $0.30; the
+Featherless copy stays as `gemma-4-12b-featherless`). Gemma still needs its smoke test,
+with `SILICONFLOW_API_KEY`, or with Featherless when it is not at capacity.
+
 Open:
 
-* **#15** (Gemma 4 12B on SiliconFlow, official weights, $0.10 / $0.30): waiting to merge, then
-  a smoke test with `SILICONFLOW_API_KEY`.
 * **Valid Tester inputs are 33-59% for every model** (finding 2 in smoke-2026-12-21.md). Next.
-* **Chitse ran A, B and a memory condition (C) today.** Before using C: confirm the lessons come
-  from a training-phase snapshot that stays frozen during evaluation (not written on the same
-  HumanEval problems), confirm the run included PR #2 (`git log` shows `47662a0` or later),
-  and push the code as a PR. Paired C is not on main yet.
+* **PR #16 (Chitse): generation-loop pilot**, conditions 01 and 03, GPT-OSS-20B and
+  Qwen3.5-9B, 20 tasks each, seed 42. This is the training loop, not paired C on a
+  benchmark. Findings in the PR: 45 of 80 Tester references failed their own examples;
+  Qwen's first lessons were approved only after its last generation, so memory was barely
+  used; all 31 valid tasks used one of the prompt's example skill labels. Before merging:
+  the PR removes `runs/` from `.gitignore` in a public repository (see the PR discussion).
 * PR #3 still needs review; it also fixes the flaky curator test.
 
 ## 2026-12-21: environment, model profiles, first R1 smoke test (Boris)
