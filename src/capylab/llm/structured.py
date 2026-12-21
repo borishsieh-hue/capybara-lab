@@ -8,6 +8,7 @@ returns ``None`` and the caller decides what that means (e.g. skip the task).
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from collections.abc import Callable
@@ -38,11 +39,36 @@ def strip_reasoning(text: str) -> str:
 
 
 def extract_json(text: str) -> object:
-    """Parse the reply as JSON: whole text, else a fenced block, else the outermost braces,
-    else the last complete JSON object in the text.
+    """Parse the reply as JSON.
 
-    Any reasoning before ``</think>`` is removed first (see ``strip_reasoning``).
+    Strict rules first: whole text, a fenced block, the outermost braces, the last complete
+    JSON object. Only if all fail, a lenient pass repairs common format slips (see
+    ``_lenient``). Any reasoning before ``</think>`` is removed first.
     """
+    try:
+        return _extract_strict(text)
+    except json.JSONDecodeError:
+        pass
+    repaired = _lenient(strip_reasoning(text))
+    if repaired is not None:
+        return repaired
+    raise json.JSONDecodeError("no JSON object found", text, 0)
+
+
+def parse_quality(text: str) -> str:
+    """``"strict"``, ``"repaired"`` or ``"failed"``: how ``extract_json`` read a reply.
+
+    Used to report each model's format-error rate.
+    """
+    try:
+        _extract_strict(text)
+        return "strict"
+    except json.JSONDecodeError:
+        pass
+    return "repaired" if _lenient(strip_reasoning(text)) is not None else "failed"
+
+
+def _extract_strict(text: str) -> object:
     text = strip_reasoning(text).strip()
     try:
         return json.loads(text)
@@ -70,8 +96,7 @@ def _last_object(text: str) -> dict | None:
     """The last top-level JSON object in free text.
 
     Some platforms strip R1's ``</think>`` tag, so the thinking (with code drafts and
-    braces) runs straight into the final JSON answer. The answer comes last. Only reached
-    when the earlier rules fail, so replies they already parse are unaffected.
+    braces) runs straight into the final JSON answer. The answer comes last.
     """
     decoder = json.JSONDecoder()
     found = None
@@ -86,6 +111,109 @@ def _last_object(text: str) -> dict | None:
             found = obj
         i = text.find("{", end)
     return found
+
+
+_JSON_ESCAPES = set('"\\/bfnrtu')
+
+
+def _lenient(text: str) -> dict | None:
+    """Repair common format slips in the last ``{...}`` block that can be read.
+
+    Seen with DeepSeek-R1 as Tester (smoke test, Dec 21): ``\\n`` written between list
+    items, unescaped backslashes such as ``\\d`` inside strings, raw newlines inside
+    strings, and Python literals (single quotes, ``None``, ``True``). Expressions such as
+    ``10**18`` or ``float('inf')`` are not evaluated: those replies stay malformed. The
+    result must survive a JSON round trip, so only JSON values reach the caller.
+    """
+    found = None
+    for start, end in _brace_spans(text):
+        span = text[start:end]
+        for candidate in (span, _fix_escapes(span)):
+            obj = _loads_loose(candidate)
+            if obj is not None:
+                found = obj
+                break
+    return found
+
+
+def _loads_loose(candidate: str) -> dict | None:
+    try:
+        obj = json.loads(candidate, strict=False)
+    except json.JSONDecodeError:
+        try:
+            obj = ast.literal_eval(candidate)
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            return None
+    if not isinstance(obj, dict):
+        return None
+    try:
+        return json.loads(json.dumps(obj))
+    except (TypeError, ValueError):
+        return None
+
+
+def _brace_spans(text: str):
+    """Each top-level ``{...}`` span, skipping braces inside quoted strings."""
+    i, n = 0, len(text)
+    while True:
+        start = text.find("{", i)
+        if start == -1:
+            return
+        depth, quote, escaped, j = 0, None, False, start
+        while j < n:
+            c = text[j]
+            if quote:
+                if escaped:
+                    escaped = False
+                elif c == "\\":
+                    escaped = True
+                elif c == quote:
+                    quote = None
+            elif c in "\"'":
+                quote = c
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        if j >= n:
+            i = start + 1
+            continue
+        yield start, j + 1
+        i = j + 1
+
+
+def _fix_escapes(span: str) -> str:
+    """Outside strings, turn ``\\n``/``\\t``/``\\r`` into spaces; inside double-quoted
+    strings, double any backslash that does not start a valid JSON escape."""
+    out, quote, i, n = [], None, 0, len(span)
+    while i < n:
+        c = span[i]
+        if quote is None:
+            if c == "\\" and i + 1 < n and span[i + 1] in "ntr":
+                out.append(" ")
+                i += 2
+                continue
+            if c == '"':
+                quote = c
+            out.append(c)
+        else:
+            if c == "\\":
+                nxt = span[i + 1] if i + 1 < n else ""
+                if nxt in _JSON_ESCAPES and nxt:
+                    out.append(c + nxt)
+                    i += 2
+                    continue
+                out.append("\\\\")
+                i += 1
+                continue
+            if c == quote:
+                quote = None
+            out.append(c)
+        i += 1
+    return "".join(out)
 
 
 def _format_validation_error(exc: ValidationError) -> list[str]:

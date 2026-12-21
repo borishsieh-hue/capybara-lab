@@ -61,3 +61,56 @@ def test_last_object_without_a_fence():
 def test_earlier_rules_still_win():
     # A reply the old rules parse keeps the old result.
     assert extract_json('```json\n{"a": 1}\n```\nlater {"a": 2}') == {"a": 1}
+
+
+# Lenient pass: real failures from the R1 Tester smoke test on Dec 21 (shortened).
+NEWLINES_BETWEEN_ITEMS = (
+    "So the tests should cover empty lists and negatives.\n\n\n"
+    '{"reference": "def average(nums: list) -> float:\\n    if not nums:\\n'
+    '        return 0.0\\n    return sum(nums) / len(nums)", '
+    '"inputs": [[],\\n    [0],\\n    [1, 2, 3]\\n]}'
+)
+BAD_ESCAPE = (
+    "This should handle all valid inputs.\n\n\n"
+    '{"code": "import re\\n\\ndef parse_int(text: str) -> int:\\n'
+    "    if re.fullmatch(r'^[+-]?\\d+$', text):\\n        return int(text)\\n"
+    '    return 0"}'
+)
+PYTHON_LITERALS = (
+    "Final answer:\n```json\n"
+    '{"reference": "def unique_in_order(items):\\n    return items",\n'
+    "  \"inputs\": [[], [1, 'a', 1, 'b'], [None, 1, None]]}\n```"
+)
+EXPRESSION = 'Done.\n{"reference": "def f(n): return n", "inputs": [[0], [10**18]]}'
+PROSE_ONLY = "1. **Empty list**: `[]` -> Expected Output: `None`\n2. **One item**: `[5]` -> `5`"
+
+
+def test_lenient_newlines_between_items():
+    obj = extract_json(NEWLINES_BETWEEN_ITEMS)
+    assert obj["inputs"] == [[], [0], [1, 2, 3]]
+    assert obj["reference"].startswith("def average")
+
+
+def test_lenient_invalid_escape():
+    assert "\\d+" in extract_json(BAD_ESCAPE)["code"]
+
+
+def test_lenient_python_literals():
+    obj = extract_json(PYTHON_LITERALS)
+    assert obj["inputs"] == [[], [1, "a", 1, "b"], [None, 1, None]]
+
+
+def test_expressions_and_prose_stay_malformed():
+    for text in (EXPRESSION, PROSE_ONLY):
+        with pytest.raises(ValueError):
+            extract_json(text)
+
+
+def test_parse_quality_labels():
+    from capylab.llm.structured import parse_quality
+
+    assert parse_quality('{"code": "x = 1"}') == "strict"
+    assert parse_quality(UNMARKED) == "strict"
+    assert parse_quality(NEWLINES_BETWEEN_ITEMS) == "repaired"
+    assert parse_quality(PYTHON_LITERALS) == "repaired"
+    assert parse_quality(EXPRESSION) == "failed"
