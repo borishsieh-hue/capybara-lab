@@ -104,7 +104,7 @@ def test_check_searches_a_partial_catalogue(monkeypatch):
 def test_check_reports_a_retired_model(monkeypatch):
     monkeypatch.setenv("FEATHERLESS_API_KEY", "test-key")
     result = check(load_profile("r1-14b"), client=_client(ids=("some/other-model",)))
-    assert not result.ok and "not listed" in result.detail
+    assert not result.ok and "not in this platform's model list" in result.detail
 
 
 def test_check_accepts_prefixed_ids(monkeypatch):
@@ -133,3 +133,9 @@ def test_local_server_needs_no_key():
 def test_r1_keeps_its_thinking():
     # JSON mode forces the first token to be "{", which removes R1's <think> block.
     assert load_profile("r1-14b").llm["json_mode"] is False
+
+
+def test_group_b_profiles_turn_thinking_off():
+    for name in ("qwen3.5-9b", "granite-4.2-8b", "gemma-4-12b"):
+        kwargs = load_profile(name).llm["parameters"]["chat_template_kwargs"]
+        assert kwargs == {"enable_thinking": False}, name

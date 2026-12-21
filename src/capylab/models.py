@@ -139,7 +139,12 @@ def check(profile: Profile, *, client: httpx.Client | None = None) -> CheckResul
         return CheckResult(profile.name, True, "listed")
     if not ids:
         return CheckResult(profile.name, False, "the platform returned no model list")
-    return CheckResult(profile.name, False, f"{want} is not listed on this platform")
+    return CheckResult(
+        profile.name,
+        False,
+        f"{want} is not in this platform's model list (some lists are incomplete; "
+        "a smoke run confirms)",
+    )
 
 
 def _list(http: httpx.Client, url: str, headers: dict, params: dict | None) -> tuple[int, set[str]]:
