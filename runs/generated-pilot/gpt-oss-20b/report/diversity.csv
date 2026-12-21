@@ -1,0 +1,9 @@
+run,condition,generation,valid_tasks,task_vendi,skill_entropy,distinct_skills,top_skill_share,lessons_proposed,lessons_approved,lessons_rejected,lesson_vendi,lesson_near_dup,memory_size,memory_vendi
+no-memory-no-feedback-seed42,no_memory_no_feedback,1,2,1.9296,1.0,2,0.5,0,0,0,nan,nan,0,nan
+no-memory-no-feedback-seed42,no_memory_no_feedback,2,5,4.4288,1.9508,5,0.4167,0,0,0,nan,nan,0,nan
+no-memory-no-feedback-seed42,no_memory_no_feedback,3,3,2.7982,1.4488,3,0.4286,0,0,0,nan,nan,0,nan
+no-memory-no-feedback-seed42,no_memory_no_feedback,4,2,1.9879,1.9219,4,0.4,0,0,0,nan,nan,0,nan
+memory-only-seed42,memory_only,1,2,1.7238,1.5219,3,0.4,4,4,0,3.9652,0.0,4,3.9652
+memory-only-seed42,memory_only,2,0,nan,nan,0,nan,0,0,0,nan,nan,4,3.9652
+memory-only-seed42,memory_only,3,3,2.75,1.5567,3,0.4286,3,3,0,2.8849,0.0,7,6.6515
+memory-only-seed42,memory_only,4,3,2.8333,1.0,2,0.5,6,6,0,5.8604,0.0,13,12.0829

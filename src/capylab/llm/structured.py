@@ -224,6 +224,25 @@ def _format_validation_error(exc: ValidationError) -> list[str]:
     return errs
 
 
+def _reasoning_usage(raw: dict | None) -> dict:
+    """Keep provider evidence for the thinking switch without copying reasoning text."""
+    info = {}
+    if not raw:
+        return info
+    usage = raw.get("usage")
+    details = usage.get("completion_tokens_details") if isinstance(usage, dict) else None
+    if isinstance(details, dict) and type(details.get("reasoning_tokens")) is int:
+        info["reasoning_tokens"] = details["reasoning_tokens"]
+    choices = raw.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        message = choices[0].get("message")
+        if isinstance(message, dict):
+            info["reasoning_returned"] = bool(
+                message.get("reasoning_content") or message.get("reasoning")
+            )
+    return info
+
+
 @dataclass
 class StructuredResult(Generic[T]):
     value: T | None
@@ -271,9 +290,12 @@ def structured_call(
             attempt=attempt,
             input_tokens=resp.input_tokens,
             output_tokens=resp.output_tokens,
+            usage_known=resp.usage_known,
+            finish_reason=resp.finish_reason,
             latency_s=round(resp.latency_s, 3),
             output=resp.text[:4000],
             errors=errors,
+            **_reasoning_usage(resp.raw),
         )
         if not errors:
             return StructuredResult(value, attempt, all_errors)

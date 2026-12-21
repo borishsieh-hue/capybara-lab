@@ -79,6 +79,69 @@ the next task. A task interrupted mid-call becomes a missing observation. The ru
 logged usage and never reissues a potentially paid request. Missing usage makes the affected
 totals unknown. Inspect incomplete runs before analysis.
 
+## Generated problems with matched limits
+
+Use [pilot_generated.py](../scripts/pilot_generated.py) when the Tester should invent
+the problems, reference solutions and test inputs. This pilot uses no benchmark. Each
+model plays both roles in two separate runs, with the weakness map and score summary
+disabled. Recent titles and difficulty adjustment still operate in both runs.
+
+| Observation | Run | Score in each generation of `summary.json` |
+| --- | --- | --- |
+| A · Coder before test feedback | 01, no shared lessons | `coder_first_pass_rate` |
+| B · Coder + Tester after up to three repairs | 01, no shared lessons | `coder_final_pass_rate` |
+| C · Coder + Tester with shared lessons | 03, memory enabled | `coder_final_pass_rate` |
+
+A and B use the same starting code and tests. A is the first judged solution and may
+include schema retries. Run 03 also records its own first-attempt score. It starts with
+empty memory and can use approved lessons from generation two onward. B and C follow
+separate task sequences even with the same seed. Compare their diversity over generations.
+The scores are mean fractions of generated tests passed per valid task. They do not
+establish accuracy on unseen problems.
+
+The [December pilot report](../runs/generated-pilot/comparison.md) and four completed
+checkpoints are in `runs/generated-pilot/`. From the repository root with the
+environment activated, verify the main tables offline or preview a new run.
+
+```bash
+python runs/generated-pilot/analyze.py --check
+python scripts/pilot_generated.py --out runs/generated-replication
+```
+
+The main tables label the four smoke attempts separately. The check uses only the
+80 main attempts and requires no smoke directory, Docker or API key. The archived
+traces and databases contain generated code. Only execute that code in Docker.
+
+With Docker running, the `python:3.11-slim` image installed and `DEEPINFRA_API_KEY`
+exported, run the paid smoke check first. It attempts two tasks in 01 per model under
+`runs/generated-smoke/`. Review task validity and the `attack` and `judge` events in
+`trace.jsonl` before launching the full pilot.
+
+```bash
+python scripts/pilot_generated.py --smoke --allow-paid
+```
+
+The full pilot attempts 4 generations × 5 tasks × 2 runs × 2 models with seed 42.
+
+```bash
+python scripts/pilot_generated.py --out runs/generated-replication --allow-paid
+```
+
+Both commands apply the previous pilot's 16,384 output tokens per call and 600-second
+API timeout after loading the GPT-OSS low-effort and Qwen thinking-off profiles. These
+limits apply only through this launcher. The models can use different numbers of tokens
+and calls. Each model has a separate `report/report.md` and `report/diversity.csv`
+under `<out>/<model>/`. The held-out section stays empty. Repeat the same command to
+resume. Use a fresh `--out PATH` for a new experiment because the default main output
+directory already contains the completed pilot.
+
+To run or resume just one model, add `--llm gpt-oss-20b` or `--llm qwen3.5-9b`. Each
+model keeps the same directory and seed whether started separately or together. Avoid
+starting two processes on the same run directory. For each completion, `trace.jsonl`
+records the finish reason, whether usage was available, and for OpenAI-compatible
+responses whether a separate reasoning field contained text. If the platform reports
+a reasoning token count, the trace also includes it. An absent count is unknown.
+
 ## Separate collapse study
 
 `scripts/pilot_collapse.sh` retains the generated-task pilot for configs 01, 04 and 08,
