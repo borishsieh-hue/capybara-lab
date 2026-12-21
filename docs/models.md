@@ -45,7 +45,10 @@ nothing: it reads the platform's `/models` list and sends no completion.
   `json_mode: false`. Check every reasoning model's smoke trace for its thinking.
 * **Gemma 4 12B:** the Gemini API serves only Gemma 4 31B and 26B-A4B, so 12B comes from
   Featherless (Unsloth's upload of Google's weights, FP8). Add its `rates` before a paid run.
-* **Thinking:** Group b runs with thinking off; confirm in the smoke test that each switch
+* **Model lists are incomplete:** DeepInfra's and Featherless's `/models` lists omit some
+  served models (Granite 4.2 8B on DeepInfra). `--check` searches by name where the platform
+  supports it; otherwise a smoke run confirms.
+* **Thinking:** Group b runs with thinking off (Granite 4.2 thinks by default); confirm in the smoke test that each switch
   takes effect. Group a (GPT-OSS-20B, R1) cannot turn reasoning fully off.
 * **Own GPU:** set `base_url` in `deepseek-coder-33b.yaml` to the server's address.
 * On HTTP 429 the client stops; rerun the same command with `--resume --allow-paid`.
