@@ -149,14 +149,14 @@ def models_cmd(
         try:
             prof = load_profile(name)
         except ValueError as exc:
-            typer.echo(f"{name:<20} ERROR  {exc}")
+            typer.echo(f"{name:<24} ERROR  {exc}")
             failed = True
             continue
         key = prof.key_env or "-"
         key_state = "set" if prof.key_env and os.environ.get(prof.key_env) else "missing"
         if not prof.key_env:
             key_state = "not needed"
-        line = f"{prof.name:<20} {prof.platform:<18} {prof.model:<44} {key} ({key_state})"
+        line = f"{prof.name:<24} {prof.platform:<18} {prof.model:<44} {key} ({key_state})"
         if check:
             result = check_profile(prof)
             line += f"  -> {'OK' if result.ok else 'FAIL'}: {result.detail}"
