@@ -44,8 +44,8 @@ nothing: it reads the platform's `/models` list and sends no completion.
   start with `{`, so a model that thinks first (R1) skips its thinking. `r1-14b` sets
   `json_mode: false`. Check every reasoning model's smoke trace for its thinking.
 * **Lenient parsing (issue #11, option A):** if a reply fails the strict JSON rules,
-  `extract_json` repairs common slips in the last `{...}` block (`\\n` between items, bad
-  escapes such as `\\d`, raw newlines, Python literals). Expressions (`10**18`,
+  `extract_json` repairs common slips in the last `{...}` block (`\n` between items, bad
+  escapes such as `\d`, raw newlines, Python literals). Expressions (`10**18`,
   `float('inf')`) and prose stay malformed. The rule is the same for every model. Report
   each model's share of repaired and failed replies:
   `python scripts/format_report.py runs/<run> ...`.
