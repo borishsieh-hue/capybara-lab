@@ -192,7 +192,12 @@ class Pair:
         """One generation per request, including malformed or truncated replies."""
         p, llm = self.problem, self.cfg.llm
         prompt = prompts.paired_prompt(
-            p.prompt, p.entry_point, role, with_reference=self.tester_reference, **context
+            p.prompt,
+            p.entry_point,
+            role,
+            with_reference=self.tester_reference,
+            shape=self.cfg.input_shape_hint,
+            **context,
         )
         messages = [
             Message("system", f"{prompts.UNTRUSTED_RULE} {prompts.JSON_RULE}"),

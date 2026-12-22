@@ -120,6 +120,8 @@ class PairedConfig(BaseModel):
     # any valid replacements to the suite.
     reference_retries: int = Field(1, ge=0, le=3)
     refill_invalid_inputs: bool = True
+    # Spell out the input format for the signature, with an example built from it.
+    input_shape_hint: bool = True
     # Input and output USD per million tokens, supplied together or left unknown.
     rates: tuple[float, float] | None = None
 
@@ -168,6 +170,8 @@ class LoopConfig(BaseModel):
     # When some attack inputs are invalid (the reference raises or times out on them), show
     # the Tester those inputs with their errors once and ask for replacements.
     refill_invalid_inputs: bool = True
+    # Spell out the attack-input format for the task's signature, with an example.
+    input_shape_hint: bool = True
 
     @model_validator(mode="after")
     def _band(self) -> LoopConfig:

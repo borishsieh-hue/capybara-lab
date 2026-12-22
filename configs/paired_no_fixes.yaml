@@ -5,6 +5,7 @@ source: smoke
 expected_from: tester
 reference_retries: 0
 refill_invalid_inputs: false
+input_shape_hint: false
 llm: {}
 sandbox:
   backend: docker

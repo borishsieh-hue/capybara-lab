@@ -281,7 +281,10 @@ def build_episode_graph(env: EpisodeEnv):
             "tester",
             "attack",
             prompts.tester_attack(
-                task=task, lessons=lessons_text(state.get("tester_lessons", [])), coder_code=own
+                task=task,
+                lessons=lessons_text(state.get("tester_lessons", [])),
+                coder_code=own,
+                shape=env.cfg.loop.input_shape_hint,
             ),
             AttackTests,
             validator=lambda a: validate_attack(a, task),
@@ -310,7 +313,12 @@ def build_episode_graph(env: EpisodeEnv):
                     env,
                     "tester",
                     "refill_inputs",
-                    prompts.tester_refill(task=task, rejected=rejected, wanted=len(bad)),
+                    prompts.tester_refill(
+                        task=task,
+                        rejected=rejected,
+                        wanted=len(bad),
+                        shape=env.cfg.loop.input_shape_hint,
+                    ),
                     AttackTests,
                     validator=lambda a: validate_attack(a, task),
                 )

@@ -111,8 +111,10 @@ GOOD_CODE = {
 def test_corrections_are_on_by_default():
     cfg = sim_config("/tmp")
     assert cfg.loop.reference_retries == 1 and cfg.loop.refill_invalid_inputs is True
+    assert cfg.loop.input_shape_hint is True
     paired = PairedConfig(llm={"provider": "mock"}, sandbox={"backend": "subprocess"})
     assert paired.reference_retries == 1 and paired.refill_invalid_inputs is True
+    assert paired.input_shape_hint is True
 
 
 def test_loop_switched_off_discards_task_without_retry(tmp_path, sandbox, task):
@@ -192,6 +194,7 @@ BASE = PairedConfig(
     sandbox={"backend": "subprocess"},
     reference_retries=0,
     refill_invalid_inputs=False,
+    input_shape_hint=False,
 )
 
 
@@ -239,3 +242,37 @@ def test_paired_refill(tmp_path, sandbox):
     refill_prompt = script.seen[2]
     assert "wrong number of arguments" in refill_prompt and "wrong type" in refill_prompt
     assert "[5]" not in refill_prompt  # the hidden input never reaches the Tester
+
+
+# ---------------------------------------------------------------- input format hint
+
+
+def test_input_shape_note_wraps_list_arguments():
+    from capylab.agents.prompts import input_shape_note, signature_params
+
+    params = signature_params('def average(nums: list) -> float:\n    """Mean."""', "average")
+    note = input_shape_note("average", params)
+    assert "[[[1, 2, 3]], [[]]]" in note and "wrapped twice" in note
+    two = input_shape_note("safe_ratio", [("a", "float"), ("b", "float")])
+    assert "exactly 2 values, in that order" in two and "wrapped twice" not in two
+    assert signature_params("not python", "f") is None
+
+
+def test_paired_prompt_includes_shape_hint_only_when_on(tmp_path, sandbox):
+    on = BASE.model_copy(update={"input_shape_hint": True})
+    for cfg, present in ((on, True), (BASE.model_copy(update={"input_shape_hint": False}), False)):
+        script = Script({"code": GOOD}, {"reference": GOOD, "inputs": [[1]]})
+        Pair(cfg, script, sandbox, Tracer(tmp_path / "t.jsonl", "r"), PROBLEM).run()
+        assert ("Input format: f(x: int) takes 1 argument" in script.seen[1]) is present
+        assert "Input format" not in script.seen[0]  # never in the Coder's prompt
+
+
+def test_loop_attack_prompt_includes_shape_hint(tmp_path, sandbox, task):
+    script = Script(
+        task.model_dump(),
+        GOOD_CODE,
+        {"inputs": [["$3"]], "targets": ["parsing"]},
+    )
+    env, _ = _env(tmp_path, script, sandbox)
+    run_episode(env)
+    assert "Input format: parse_money(text: str) takes 1 argument" in script.seen[2]
