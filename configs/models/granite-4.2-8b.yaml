@@ -1,7 +1,10 @@
+# RETIRED ON DEEPINFRA (found 22 Dec 2026): requests are forwarded to Qwen/Qwen3.5-9B.
+# Every reply in the Dec 21-22 Granite runs reported Qwen/Qwen3.5-9B as the model. With the
+# served-model check (PR #19) a run with this profile now stops with a model-mismatch error.
+# Kept only so the earlier runs stay traceable. Do not use for experiments.
 # Granite 4.2 8B on DeepInfra. Group b: thinking off.
 # Granite 4.2 thinks by default; chat_template_kwargs.enable_thinking=false gives a direct
-# answer. DeepInfra's /models list omits this model although it is served there
-# (deepinfra.com/ibm-granite/granite-4.2-8b), so `models --check` cannot confirm it.
+# answer. DeepInfra's /models list omits this model: it is retired there.
 platform: DeepInfra
 group: b
 rates: [0.06, 0.25]

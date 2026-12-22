@@ -1,5 +1,7 @@
 # Project status
 
+**Correction (22 Dec):** the `granite-4.2-8b` runs were answered by `Qwen/Qwen3.5-9B`. DeepInfra forwards requests for this retired model to a replacement without failing, and the provider-reported model in every reply of the Granite smoke runs is Qwen3.5-9B (`python scripts/served_models.py`). Treat the "Granite" columns as two more Qwen3.5-9B runs. Since PR #19, a run like this stops with a model-mismatch error.
+
 Read this first to see where the experiments stand. Newest entry on top. Each entry lists
 what changed, what we found and what is still open.
 
@@ -10,7 +12,7 @@ Results table and per-model notes: [smoke-2026-12-21.md](smoke-2026-12-21.md).
 | Model | Profile | Platform | Smoke | Ready for the pilot? |
 | --- | --- | --- | --- | --- |
 | Qwen3.5-9B | `qwen3.5-9b` | DeepInfra | A 6/8 -> B 7/8, all replies parsed | yes |
-| Granite 4.2 8B | `granite-4.2-8b` | DeepInfra | A 7/8 -> B 7/8, all replies parsed | yes |
+| Granite 4.2 8B | `granite-4.2-8b` | DeepInfra | **retired: answered by Qwen3.5-9B** (served-model audit, 22 Dec) | no |
 | GPT-OSS-20B | `gpt-oss-20b` | DeepInfra | A 8/8 -> B 8/8, all replies parsed | yes |
 | DeepSeek-R1-14B | `r1-14b` | Featherless | A 8/8 -> B 8/8, Tester parsed 6/8 | yes, with low valid-input rate |
 | Gemma 4 12B | `gemma-4-12b` | SiliconFlow | not yet (Featherless copy was at capacity) | after its smoke test |
@@ -61,7 +63,7 @@ main.
 
 | Platform | Models | Notes |
 | --- | --- | --- |
-| DeepInfra | Qwen3.5-9B, Granite 4.2 8B, GPT-OSS-20B | pay per token |
+| DeepInfra | Qwen3.5-9B, GPT-OSS-20B (Granite 4.2 8B retired, forwarded to Qwen) | pay per token |
 | Featherless | DeepSeek-R1-14B, Gemma 4 12B (`unsloth/gemma-4-12b-it`) | **pay-as-you-go credits only** |
 | own GPU (to be decided) | DeepSeek-Coder-33B | Ollama or vLLM |
 
