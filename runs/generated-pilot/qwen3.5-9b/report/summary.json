@@ -1,0 +1,154 @@
+{
+  "heldout": [],
+  "training": [
+    {
+      "run": "no-memory-no-feedback-seed42",
+      "condition": "no_memory_no_feedback",
+      "tasks": 20,
+      "invalid_task_rate": 0.7,
+      "mean_repairs": 1.1666666666666667,
+      "recovery_rate": 0.75,
+      "tokens_per_solved_task": 38965.4,
+      "latency_per_task_s": 72.82000000000001,
+      "lesson_citation_rate": NaN,
+      "end_reasons": {
+        "task_invalid": 13,
+        "solved": 5,
+        "repairs_exhausted": 1,
+        "task_schema_failed": 1
+      },
+      "generations": [
+        {
+          "generation": 1,
+          "status": "complete",
+          "mean_difficulty": 2.0,
+          "coder_first_pass_rate": 0.9166666666666667,
+          "coder_final_pass_rate": 1.0,
+          "tester_score": -12.0,
+          "band_adjustment": -5.0,
+          "valid_tasks": 2,
+          "invalid_tasks": 3,
+          "tokens": 31098,
+          "latency_s": 511.48,
+          "end_reason": "tasks_done"
+        },
+        {
+          "generation": 2,
+          "status": "complete",
+          "mean_difficulty": 3.0,
+          "coder_first_pass_rate": 0.7944444444444444,
+          "coder_final_pass_rate": 0.85,
+          "tester_score": -6.0,
+          "band_adjustment": 0.0,
+          "valid_tasks": 2,
+          "invalid_tasks": 3,
+          "tokens": 53868,
+          "latency_s": 492.84,
+          "end_reason": "tasks_done"
+        },
+        {
+          "generation": 3,
+          "status": "complete",
+          "mean_difficulty": 4.0,
+          "coder_first_pass_rate": 0.75,
+          "coder_final_pass_rate": 1.0,
+          "tester_score": -4.0,
+          "band_adjustment": 0.0,
+          "valid_tasks": 2,
+          "invalid_tasks": 3,
+          "tokens": 69178,
+          "latency_s": 296.98,
+          "end_reason": "tasks_done"
+        },
+        {
+          "generation": 4,
+          "status": "complete",
+          "mean_difficulty": 0.0,
+          "coder_first_pass_rate": 0.0,
+          "coder_final_pass_rate": 0.0,
+          "tester_score": -15.0,
+          "band_adjustment": 0.0,
+          "valid_tasks": 0,
+          "invalid_tasks": 5,
+          "tokens": 40683,
+          "latency_s": 155.1,
+          "end_reason": "tasks_done"
+        }
+      ]
+    },
+    {
+      "run": "memory-only-seed42",
+      "condition": "memory_only",
+      "tasks": 20,
+      "invalid_task_rate": 0.75,
+      "mean_repairs": 0.6,
+      "recovery_rate": 1.0,
+      "tokens_per_solved_task": 71299.8,
+      "latency_per_task_s": 156.2335,
+      "lesson_citation_rate": NaN,
+      "end_reasons": {
+        "task_invalid": 13,
+        "solved": 5,
+        "task_schema_failed": 2
+      },
+      "generations": [
+        {
+          "generation": 1,
+          "status": "complete",
+          "mean_difficulty": 2.0,
+          "coder_first_pass_rate": 1.0,
+          "coder_final_pass_rate": 1.0,
+          "tester_score": -17.0,
+          "band_adjustment": -5.0,
+          "valid_tasks": 1,
+          "invalid_tasks": 4,
+          "tokens": 31707,
+          "latency_s": 163.48,
+          "end_reason": "tasks_done"
+        },
+        {
+          "generation": 2,
+          "status": "complete",
+          "mean_difficulty": 3.0,
+          "coder_first_pass_rate": 1.0,
+          "coder_final_pass_rate": 1.0,
+          "tester_score": -17.0,
+          "band_adjustment": -5.0,
+          "valid_tasks": 1,
+          "invalid_tasks": 4,
+          "tokens": 32343,
+          "latency_s": 249.52,
+          "end_reason": "tasks_done"
+        },
+        {
+          "generation": 3,
+          "status": "complete",
+          "mean_difficulty": 4.0,
+          "coder_first_pass_rate": 1.0,
+          "coder_final_pass_rate": 1.0,
+          "tester_score": -14.0,
+          "band_adjustment": -5.0,
+          "valid_tasks": 2,
+          "invalid_tasks": 3,
+          "tokens": 211256,
+          "latency_s": 1758.07,
+          "end_reason": "tasks_done"
+        },
+        {
+          "generation": 4,
+          "status": "complete",
+          "mean_difficulty": 5.0,
+          "coder_first_pass_rate": 0.0,
+          "coder_final_pass_rate": 1.0,
+          "tester_score": -7.0,
+          "band_adjustment": -5.0,
+          "valid_tasks": 1,
+          "invalid_tasks": 4,
+          "tokens": 81193,
+          "latency_s": 953.6,
+          "end_reason": "tasks_done"
+        }
+      ]
+    }
+  ]
+}

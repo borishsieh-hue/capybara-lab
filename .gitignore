@@ -9,7 +9,6 @@ htmlcov/
 dist/
 build/
 # experiment outputs (commit selected results deliberately, not by accident)
-runs/
 results/
 *.db
 .env
