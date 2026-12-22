@@ -108,9 +108,16 @@ GOOD_CODE = {
 }
 
 
-def test_loop_default_discards_task_without_retry(tmp_path, sandbox, task):
+def test_corrections_are_on_by_default():
+    cfg = sim_config("/tmp")
+    assert cfg.loop.reference_retries == 1 and cfg.loop.refill_invalid_inputs is True
+    paired = PairedConfig(llm={"provider": "mock"}, sandbox={"backend": "subprocess"})
+    assert paired.reference_retries == 1 and paired.refill_invalid_inputs is True
+
+
+def test_loop_switched_off_discards_task_without_retry(tmp_path, sandbox, task):
     script = Script(_bad(task))
-    env, tracer = _env(tmp_path, script, sandbox)
+    env, tracer = _env(tmp_path, script, sandbox, reference_retries=0)
     state = run_episode(env)
     assert state["end_reason"] == "task_invalid"
     assert state["reference_retries"] == 0
@@ -162,7 +169,7 @@ def test_loop_refill_off_keeps_invalid_inputs(tmp_path, sandbox, task):
         GOOD_CODE,
         {"inputs": [["$3"], ["abc"]], "targets": ["parsing", "parsing"]},
     )
-    env, _ = _env(tmp_path, script, sandbox)
+    env, _ = _env(tmp_path, script, sandbox, refill_invalid_inputs=False)
     state = run_episode(env)
     assert state["inputs"] == [["$3"], ["abc"]]
     assert "refill" not in state
@@ -180,10 +187,15 @@ PROBLEM = HeldoutProblem(
 )
 GOOD = "def f(x):\n    return 2*x"
 WRONG = "def f(x):\n    return x + 1"
-BASE = PairedConfig(llm={"provider": "mock"}, sandbox={"backend": "subprocess"})
+BASE = PairedConfig(
+    llm={"provider": "mock"},
+    sandbox={"backend": "subprocess"},
+    reference_retries=0,
+    refill_invalid_inputs=False,
+)
 
 
-def test_paired_logs_rejection_reasons(tmp_path, sandbox):
+def test_paired_switched_off_logs_rejection_reasons(tmp_path, sandbox):
     script = Script({"code": GOOD}, {"reference": GOOD, "inputs": [[1], [1, 2], ["s"], [1], [3]]})
     row = Pair(BASE, script, sandbox, Tracer(tmp_path / "t.jsonl", "r"), PROBLEM).run()
     assert row["generated"] == 5 and row["valid"] == 2
