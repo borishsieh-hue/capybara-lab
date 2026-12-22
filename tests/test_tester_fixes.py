@@ -276,3 +276,11 @@ def test_loop_attack_prompt_includes_shape_hint(tmp_path, sandbox, task):
     env, _ = _env(tmp_path, script, sandbox)
     run_episode(env)
     assert "Input format: parse_money(text: str) takes 1 argument" in script.seen[2]
+
+
+def test_input_shape_note_uses_placeholders_without_annotations():
+    from capylab.agents.prompts import input_shape_note
+
+    note = input_shape_note("minPath", [("grid", None), ("k", None)])
+    assert "[<grid>, <k>]" in note and "exactly 2 values" in note
+    assert "for example [[1, 2, 3]]" in note  # generic list hint, no guessed value
