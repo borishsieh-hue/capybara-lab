@@ -5,6 +5,27 @@
 Read this first to see where the experiments stand. Newest entry on top. Each entry lists
 what changed, what we found and what is still open.
 
+## 2026-12-22: HumanEval+ A vs B, training loop, first C run (Boris)
+
+Full results and the full flow: [results-2026-12-22.md](results-2026-12-22.md).
+One-page brief for Prof. Mishra: [briefs/Shared_Coding_Agent_Brief_2026-12-22.pdf](briefs/Shared_Coding_Agent_Brief_2026-12-22.pdf).
+
+| Run | Model | Result |
+| --- | --- | --- |
+| A vs B, 19 HumanEval+ problems | Qwen3.5-9B | A 13, B 14 |
+| A vs B, 19 HumanEval+ problems | GPT-OSS-20B | A 17, B 18 |
+| Training loop, 4 gen x 5 tasks, 01 and 03 | GPT-OSS-20B | 18 of 20 tasks valid; Coder 35 of 36 on first try |
+| Training loop, 8 gen x 5 tasks, 03 | GPT-OSS-20B | 2 lessons in total; first Coder failure at generation 8 |
+| C, 19 HumanEval+ problems, Chitse's 13 lessons | GPT-OSS-20B | C 18 = B 18; confirms C runs |
+
+Merged today: #16 to #24 (Tester fixes, served-model check, HumanEval+ config, loop summary script, condition C, Granite correction, rotating task demos).
+
+Open:
+
+* **Memory stays empty** (decision 1 in [briefs/Decisions_2026-12-22.pdf](briefs/Decisions_2026-12-22.pdf)): lessons are written only after a Coder failure, which almost never happens on the Tester's own tasks.
+* **Wrong expected outputs** (about 4%) twice made the Coder break a correct solution. Proposal: two-reference agreement.
+* PR #3 on hold.
+
 ## 2026-12-21 (afternoon): every model smoke-tested; parser and platform fixes (Boris)
 
 Results table and per-model notes: [smoke-2026-12-21.md](smoke-2026-12-21.md).
