@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field
 from capylab.agents import prompts
 from capylab.config import PairedConfig
 from capylab.diagnostics import reason_counts
+from capylab.eval.frozen_memory import FrozenMemory
 from capylab.eval.heldout import HeldoutProblem
 from capylab.judge import compare_results, failure_feedback, values_equal
 from capylab.llm.base import LLMClient, LLMError, Message
@@ -175,6 +176,8 @@ class Pair:
     calls: list[dict] = field(default_factory=list)
     sandbox_s: dict[str, float] = field(default_factory=dict)
     role_wall_s: dict[str, float] = field(default_factory=dict)
+    memory: FrozenMemory | None = None  # condition C; None is condition B
+    _lessons: str | None = None
 
     @contextmanager
     def timed(self, role: str):
@@ -191,12 +194,14 @@ class Pair:
     def ask(self, role: str, **context: str) -> dict:
         """One generation per request, including malformed or truncated replies."""
         p, llm = self.problem, self.cfg.llm
+        sees_memory = self.memory is not None and (role != "tester" or self.memory.tester_reads)
         prompt = prompts.paired_prompt(
             p.prompt,
             p.entry_point,
             role,
             with_reference=self.tester_reference,
             shape=self.cfg.input_shape_hint,
+            lessons=self._lessons if sees_memory else None,
             **context,
         )
         messages = [
@@ -445,7 +450,19 @@ class Pair:
             task=p.task_id, calls=self.calls, sandbox_s=self.sandbox_s, role_wall_s=self.role_wall_s
         )
         self.trace.bind(task=p.task_id)
-        self.trace.event("memory_before", snapshot=EMPTY_MEMORY)
+        snapshot = EMPTY_MEMORY
+        if self.memory is not None:
+            shown = self.memory.for_problem(p.task_id, p.prompt)
+            self._lessons = self.memory.render(shown)
+            row["memory_ids"] = [lesson.id for lesson in shown]
+            snapshot = dict(
+                EMPTY_MEMORY,
+                retrieval=True,
+                lessons=row["memory_ids"],
+                mode=self.memory.mode,
+                tester_reads=self.memory.tester_reads,
+            )
+        self.trace.event("memory_before", snapshot=snapshot)
         try:
             ref = (
                 self.execute("hidden_reference", p.canonical_solution, p.inputs)
@@ -469,6 +486,6 @@ class Pair:
             if isinstance(exc, LLMError) and exc.category == "model_mismatch":
                 raise  # the provider answered with a different model: stop the run
             row.update(status="infrastructure_failure", error=type(exc).__name__)
-        self.trace.event("memory_after", snapshot=EMPTY_MEMORY)
+        self.trace.event("memory_after", snapshot=snapshot)  # read only: never changes
         row["wall_s"] = time.monotonic() - start
         return row

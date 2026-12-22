@@ -91,6 +91,7 @@ def summarize(rows: list[dict], planned: int) -> dict:
                 Counter(),
             )
         ),
+        memory_problems_with_lessons=sum(bool(r.get("memory_ids")) for r in pairs),
         served_models=dict(
             Counter(
                 str(c.get("served_model")) for r in rows for c in r["calls"] if "served_model" in c

@@ -1,0 +1,99 @@
+"""Condition C: a frozen memory snapshot from a generation-loop run, read only.
+
+C is the paired protocol (Coder + Tester, up to 3 repairs) with lessons from one generation
+of a loop run. The snapshot is copied before it is opened, nothing is ever written back, and
+the same lessons are available for every problem. Retrieval per problem uses the same
+function as the loop (top-k by similarity), so C sees memory the way the loop's agents did.
+
+Controls, same prompt format as C:
+* ``random``: k lessons from the snapshot at random (does relevance matter?)
+* ``decoy``: k length-matched irrelevant texts (does extra prompt text alone help?)
+* ``empty``: the memory block with no lessons (does the block itself change behaviour?)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import random
+import shutil
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from capylab.config import PairedMemory, RetrievalMode
+from capylab.memory.retrieval import Embedder, make_embedder, render_lessons, retrieve
+from capylab.memory.store import RunStore
+from capylab.schemas import Lesson
+
+
+def load_snapshot(run_dir: str | Path, generation: int) -> list[Lesson]:
+    """Lessons usable after ``generation`` of a loop run (approved, not revoked by then)."""
+    db = Path(run_dir) / "run.db"
+    if not db.is_file():
+        raise ValueError(f"no run.db in {run_dir}: point memory.run at a generation-loop run")
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "run.db"
+        shutil.copyfile(db, copy)  # never open the original: the snapshot stays frozen
+        store = RunStore(copy)
+        try:
+            done = [g["generation"] for g in store.generations()]
+            if not done or generation > max(done):
+                raise ValueError(
+                    f"generation {generation} not in {run_dir} (completed: {sorted(done)})"
+                )
+            return store.snapshot(generation)
+        finally:
+            store.close()
+
+
+@dataclass
+class FrozenMemory:
+    lessons: list[Lesson]
+    mode: str = "relevant"
+    k: int = 4
+    tester_reads: bool = True
+    seed: int | None = None
+    embedder: Embedder = field(default_factory=lambda: make_embedder("hashing"))
+
+    @classmethod
+    def from_config(cls, cfg: PairedMemory, seed: int | None) -> FrozenMemory:
+        return cls(
+            lessons=load_snapshot(cfg.run, cfg.generation),
+            mode=cfg.mode,
+            k=cfg.k,
+            tester_reads=cfg.tester_reads,
+            seed=seed,
+            embedder=make_embedder(cfg.embedder),
+        )
+
+    def for_problem(self, task_id: str, query: str) -> list[Lesson]:
+        if self.mode == "empty":
+            return []
+        rng = random.Random(f"{self.seed}-{task_id}")
+        return retrieve(
+            query,
+            self.lessons,
+            k=self.k,
+            mode=RetrievalMode(self.mode),
+            embedder=self.embedder,
+            rng=rng,
+        )
+
+    @staticmethod
+    def render(lessons: list[Lesson]) -> str:
+        return render_lessons(lessons)
+
+    def fingerprint(self) -> dict:
+        digest = hashlib.sha256()
+        for lesson in self.lessons:
+            digest.update(f"{lesson.id}\t{lesson.author}\t{lesson.skill}\t{lesson.text}\n".encode())
+        return dict(
+            lessons=len(self.lessons),
+            by_author={
+                a: sum(1 for x in self.lessons if x.author == a) for a in ("coder", "tester")
+            },
+            sha256=digest.hexdigest(),
+            mode=self.mode,
+            k=self.k,
+            tester_reads=self.tester_reads,
+        )

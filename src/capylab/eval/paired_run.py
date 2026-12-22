@@ -14,6 +14,7 @@ from pathlib import Path
 
 from capylab.agents.prompts import PAIRED_VERSION
 from capylab.config import PairedConfig
+from capylab.eval.frozen_memory import FrozenMemory
 from capylab.eval.heldout import HeldoutProblem, load_heldout
 from capylab.eval.paired import Pair
 from capylab.eval.paired_metrics import summarize, usage
@@ -22,7 +23,9 @@ from capylab.sandbox.backends import make_sandbox
 from capylab.tracing import Tracer, read_trace, sanitize
 
 
-def _manifest(cfg: PairedConfig, tasks: list[HeldoutProblem]) -> dict:
+def _manifest(
+    cfg: PairedConfig, tasks: list[HeldoutProblem], memory: FrozenMemory | None = None
+) -> dict:
     image = None
     if cfg.sandbox.backend == "docker":
         image = subprocess.check_output(
@@ -45,6 +48,7 @@ def _manifest(cfg: PairedConfig, tasks: list[HeldoutProblem]) -> dict:
         packages={p: version(p) for p in packages},
         source_sha256=digest.hexdigest(),
         image_id=image,
+        memory=memory.fingerprint() if memory is not None else None,
         tasks=[
             dict(
                 task=p.task_id,
@@ -114,7 +118,8 @@ def run_paired(
     tasks = load_heldout(cfg.source, limit=cfg.limit, seed=cfg.seed, max_inputs=cfg.max_inputs)
     if not tasks or len({p.task_id for p in tasks}) != len(tasks):
         raise ValueError("A nonempty benchmark with unique task IDs is required")
-    manifest = _manifest(cfg, tasks)
+    memory = FrozenMemory.from_config(cfg.memory, cfg.seed) if cfg.memory else None
+    manifest = _manifest(cfg, tasks, memory)
     key_env = cfg.llm.api_key_env
     if sanitize(manifest, key_env) != manifest:
         raise ValueError("Remove credentials from the run configuration or dataset")
@@ -157,7 +162,7 @@ def run_paired(
         for p in tasks[len(rows) :]:
             active = dict(task=p.task_id, status="pending", calls=[], wall_s=0, sandbox_s={})
             _save(checkpoint, [*rows, active])
-            row = Pair(cfg, client, sandbox, trace, p).run()
+            row = Pair(cfg, client, sandbox, trace, p, memory=memory).run()
             row["trace_bytes"] = path.stat().st_size
             rows.append(sanitize(row, key_env))
             _save(checkpoint, rows)
