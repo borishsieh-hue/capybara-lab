@@ -50,6 +50,11 @@ class LLMConfig(BaseModel):
     # Retries after HTTP 429. The platform rejected the request without processing it, so a
     # retry cannot bill twice. 0 keeps the default: stop the run and resume it later.
     retry_429: int = Field(0, ge=0, le=20)
+    # Compare the model the provider reports in each reply with llm.model. Some platforms
+    # (DeepInfra) silently forward requests for a retired model to a replacement.
+    # error: stop the run; warn: log a warning; off: skip. Aliases: other names it may report.
+    served_model_check: Literal["error", "warn", "off"] = "error"
+    served_model_aliases: list[str] = Field(default_factory=list, max_length=10)
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
     mock_script: str | None = None
 

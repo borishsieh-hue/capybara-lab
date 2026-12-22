@@ -91,6 +91,11 @@ def summarize(rows: list[dict], planned: int) -> dict:
                 Counter(),
             )
         ),
+        served_models=dict(
+            Counter(
+                str(c.get("served_model")) for r in rows for c in r["calls"] if "served_model" in c
+            )
+        ),
         wall_s=sum(r["wall_s"] for r in rows),
         sandbox_s=sum(sum(r["sandbox_s"].values()) for r in rows),
         **usage([c for r in rows for c in r["calls"]]),

@@ -270,6 +270,8 @@ def structured_call(
             resp = client.complete(convo, temperature=temperature, max_tokens=max_tokens, seed=seed)
         except LLMError as exc:
             tracer.event(node, attempt=attempt, error=f"llm: {exc}")
+            if exc.category == "model_mismatch":
+                raise  # the provider answered with a different model: stop the run
             all_errors.append([f"llm: {exc}"])
             return StructuredResult(None, attempt, all_errors)
         tracer.meter.add(resp.input_tokens, resp.output_tokens, resp.latency_s)
@@ -292,6 +294,7 @@ def structured_call(
             output_tokens=resp.output_tokens,
             usage_known=resp.usage_known,
             finish_reason=resp.finish_reason,
+            served_model=getattr(resp, "served_model", None),
             latency_s=round(resp.latency_s, 3),
             output=resp.text[:4000],
             errors=errors,

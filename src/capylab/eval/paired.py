@@ -231,6 +231,7 @@ class Pair:
             )
             raise
         call["api_s"] = response.latency_s
+        call["served_model"] = getattr(response, "served_model", None)
         if response.usage_known:
             i, o = response.input_tokens, response.output_tokens
             self.trace.meter.add(i, o, response.latency_s)
@@ -465,6 +466,8 @@ class Pair:
                 row.update(status="complete", A=a, B=b)
                 self.trace.event("evaluation", A=a, B=b, shared=row["initial"] == row["terminal"])
         except (LLMError, SandboxFailure, OSError) as exc:
+            if isinstance(exc, LLMError) and exc.category == "model_mismatch":
+                raise  # the provider answered with a different model: stop the run
             row.update(status="infrastructure_failure", error=type(exc).__name__)
         self.trace.event("memory_after", snapshot=EMPTY_MEMORY)
         row["wall_s"] = time.monotonic() - start
