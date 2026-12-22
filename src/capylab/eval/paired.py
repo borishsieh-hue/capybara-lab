@@ -7,11 +7,13 @@ import doctest
 import json
 import textwrap
 import time
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 
 from capylab.agents import prompts
 from capylab.config import PairedConfig
+from capylab.diagnostics import reason_counts
 from capylab.eval.heldout import HeldoutProblem
 from capylab.judge import compare_results, failure_feedback, values_equal
 from capylab.llm.base import LLMClient, LLMError, Message
@@ -37,11 +39,18 @@ class SandboxFailure(RuntimeError):
     pass
 
 
-def _inputs(reply: dict, problem: HeldoutProblem) -> tuple[int, list[list]]:
-    """Keep valid siblings of malformed cases. Check available public type hints."""
+def _inputs(
+    reply: dict, problem: HeldoutProblem, rejected: list[tuple[object, str]] | None = None
+) -> tuple[int, list[list]]:
+    """Keep valid siblings of malformed cases. Check available public type hints.
+
+    When ``rejected`` is given, every dropped item is appended to it with a short reason
+    (``malformed``, ``too_large``, ``arg_count``, ``type``, ``duplicate``, ``over_limit``).
+    """
     proposed = reply.get("inputs")
     if not isinstance(proposed, list):
         return 0, []
+    drop = rejected.append if rejected is not None else (lambda item: None)
     try:
         fn = next(
             n
@@ -51,27 +60,45 @@ def _inputs(reply: dict, problem: HeldoutProblem) -> tuple[int, list[list]]:
     except (StopIteration, SyntaxError):
         fn = None
     inputs = []
+    for item in proposed[12:]:
+        drop((item, "over_limit"))
     for item in proposed[:12]:
         try:
             args = AttackTests(inputs=[item]).inputs[0]
             if len(json.dumps(args, allow_nan=False)) > 1500:
+                drop((item, "too_large"))
                 continue
         except ValueError:
+            drop((item, "malformed"))
             continue
         if fn:
             params = fn.args.posonlyargs + fn.args.args
             if len(args) < len(params) - len(fn.args.defaults) or (
                 not fn.args.vararg and len(args) > len(params)
             ):
+                drop((item, "arg_count"))
                 continue
             if any(
                 p.annotation and not matches_type(v, ast.unparse(p.annotation))
                 for p, v in zip(params, args, strict=False)
             ):
+                drop((item, "type"))
                 continue
         if args not in inputs:
             inputs.append(args)
+        else:
+            drop((item, "duplicate"))
     return len(proposed), inputs
+
+
+_REASON_TEXT = {
+    "malformed": "not a list of positional arguments",
+    "too_large": "too large",
+    "arg_count": "wrong number of arguments for the signature",
+    "type": "an argument has the wrong type for the signature",
+    "duplicate": "duplicate of another input",
+    "over_limit": "beyond the first 12 inputs",
+}
 
 
 def _solution(reply: dict) -> str:
@@ -252,6 +279,13 @@ class Pair:
             "reference_examples", examples_program(reference, checks), [[]], EXAMPLES_ENTRY
         )
         ok = result.usable and result.results[0].ok and result.results[0].value is True
+        if not ok:
+            error = result.load_error or result.fatal_error
+            if not error and result.results:
+                error = result.results[0].error or f"returned {result.results[0].value!r}"
+            self._examples_failure = "\n".join(
+                ["Worked examples checked:", *checks, f"Result: {error or 'failed'}"]
+            )
         return len(checks), ok
 
     def score_expected(self, row: dict, inputs: list[list], ref: ExecResult) -> None:
@@ -273,8 +307,11 @@ class Pair:
         """The Tester's visible suite and the expected outputs B is shown."""
         p = self.problem
         reply = self.ask("tester")
-        generated, inputs = _inputs(reply, p)
+        rejected: list[tuple[object, str]] = []
+        generated, inputs = _inputs(reply, p, rejected)
         row.update(generated=generated)
+        for reason, n in Counter(r for _, r in rejected).items():
+            row[f"rejected_{reason}"] = n
         if not self.tester_reference:
             ref = (
                 self.execute("tester_reference", p.canonical_solution, inputs)
@@ -291,15 +328,69 @@ class Pair:
             reference_rejected=False,
         )
         self.trace.event("reference", code=reference)
-        if not reference or not inputs:
+        refill = self.cfg.refill_invalid_inputs and bool(rejected)
+        if not reference or not (inputs or refill):
             return inputs, ExecResult()
         checked, ok = self.examples_pass(reference)
         row["examples_checked"] = checked
+        # Optional bounded correction (reference_retries, default 0 = reject).
+        if self.cfg.reference_retries:
+            row["reference_retries"] = 0
+        while not ok and row.get("reference_retries", 0) < self.cfg.reference_retries:
+            row["reference_retries"] += 1
+            fixed = _reference(
+                self.ask(
+                    "tester",
+                    kind="fix",
+                    previous=reference,
+                    feedback=getattr(self, "_examples_failure", "failed")[:3000],
+                )
+            )
+            self.trace.event("reference_retry", attempt=row["reference_retries"], code=fixed)
+            if not fixed:
+                continue
+            reference = fixed
+            checked, ok = self.examples_pass(reference)
+            self.trace.event("reference_retry_result", attempt=row["reference_retries"], ok=ok)
         if not ok:
             row["reference_rejected"] = True
             return inputs, ExecResult()
-        ref = self.execute("tester_reference", reference, inputs)
-        self.score_expected(row, inputs, ref)
+        ref = self.execute("tester_reference", reference, inputs) if inputs else ExecResult()
+        bad = (
+            [(a, r.error) for a, r in zip(inputs, ref.results, strict=True) if not r.ok]
+            if ref.usable and ref.results
+            else []
+        )
+        for reason, n in reason_counts(e for _, e in bad).items():
+            row[f"rejected_reference_{reason}"] = n
+        # Optional single refill round (refill_invalid_inputs, default off).
+        if self.cfg.refill_invalid_inputs and (rejected or bad):
+            lines = [f"- {item!r}: {_REASON_TEXT[why]}" for item, why in rejected]
+            lines += [f"- {args!r}: a correct implementation raised {err}" for args, err in bad]
+            more_rejected: list[tuple[object, str]] = []
+            n_more, more = _inputs(
+                self.ask("tester", kind="refill", feedback="\n".join(lines[:12])),
+                p,
+                more_rejected,
+            )
+            more = [m for m in more if m not in inputs][:8]
+            row.update(refill_generated=n_more, refill_kept=len(more))
+            row["generated"] += n_more
+            if more:
+                inputs = inputs + more
+                ref = self.execute("tester_reference_refill", reference, inputs)
+            row["refill_valid"] = (
+                sum(r.ok for r in ref.results[len(inputs) - len(more) :]) if more else 0
+            )
+            self.trace.event(
+                "refill",
+                proposed=n_more,
+                kept=len(more),
+                valid=row["refill_valid"],
+                rejected=dict(Counter(r for _, r in more_rejected)),
+            )
+        if inputs and ref.usable:
+            self.score_expected(row, inputs, ref)
         return inputs, ref
 
     def interact(self, row: dict) -> None:

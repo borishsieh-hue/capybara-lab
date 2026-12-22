@@ -73,6 +73,24 @@ def summarize(rows: list[dict], planned: int) -> dict:
         references_example_checked=examples,
         references_rejected=rejected,
         reference_rejection_rate=_rate(rejected, examples),
+        # Optional Tester corrections (zero unless enabled) and why inputs were rejected.
+        reference_retries=sum(r.get("reference_retries", 0) for r in pairs),
+        references_fixed=sum(
+            bool(r.get("reference_retries")) and not r["reference_rejected"] for r in with_reference
+        ),
+        refill_generated=sum(r.get("refill_generated", 0) for r in pairs),
+        refill_valid=sum(r.get("refill_valid", 0) for r in pairs),
+        rejected_reasons=dict(
+            sum(
+                (
+                    Counter({k[9:]: v})
+                    for r in pairs
+                    for k, v in r.items()
+                    if k.startswith("rejected_")
+                ),
+                Counter(),
+            )
+        ),
         wall_s=sum(r["wall_s"] for r in rows),
         sandbox_s=sum(sum(r["sandbox_s"].values()) for r in rows),
         **usage([c for r in rows for c in r["calls"]]),

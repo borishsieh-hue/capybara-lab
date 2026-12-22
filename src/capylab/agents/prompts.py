@@ -56,6 +56,11 @@ PARAM_TYPES_NOTE = (
     "Allowed param types: int, float, str, bool, list[int], list[float], list[str], dict."
 )
 
+LENGTH_LIMITS_NOTE = (
+    "Length limits in characters: title 60, description 1200, each example's why 240, "
+    "rationale 400, reference_solution 4000. Longer replies are rejected."
+)
+
 
 def _untrusted(label: str, body: str) -> str:
     return f'<untrusted_data source="{label}">\n{body}\n</untrusted_data>'
@@ -103,9 +108,51 @@ Rules:
 - reference_solution must be slow-but-certainly-correct (brute force is fine) and define function_name.
 - {PARAM_TYPES_NOTE}
 - target_skills: 1 to 4 short snake_case skill names (reuse names from the weakness map when they fit).{forced}
+- {LENGTH_LIMITS_NOTE}
 
 JSON shape:
 {json.dumps(TASK_SHAPE, indent=2)}"""
+
+
+def tester_fix_reference(
+    *, task: TaskSpec, errors: list[str], attempt: int, max_attempts: int
+) -> str:
+    """One bounded correction after the reference failed its own examples."""
+    problems = "\n".join(f"- {e}" for e in errors[:6])
+    return f"""Your task was rejected (correction {attempt} of {max_attempts}): running your
+reference_solution on your own examples did not reproduce them.
+
+Your task:
+{_untrusted("task", task.model_dump_json(indent=2))}
+
+What happened when the sandbox ran your reference on the examples:
+{_untrusted("reference_check", problems)}
+
+Decide which is wrong, the reference_solution or the example, and fix it. Keep the same
+task idea, function_name and params. Every example must be reproduced exactly.
+- {LENGTH_LIMITS_NOTE}
+Return the complete corrected task.
+
+JSON shape:
+{json.dumps(TASK_SHAPE, indent=2)}"""
+
+
+def tester_refill(*, task: TaskSpec, rejected: list[str], wanted: int) -> str:
+    """One extra round: replace attack inputs that the Tester's own reference rejected."""
+    lines = "\n".join(f"- {r}" for r in rejected[:10])
+    return f"""Some of your test inputs were invalid: your own reference solution raised an error
+or timed out on them, so they cannot be used.
+
+Task (including your reference solution):
+{_untrusted("task", task.model_dump_json(indent=2))}
+
+Rejected inputs and what happened:
+{_untrusted("rejected_inputs", lines)}
+
+Write up to {wanted} replacement inputs. Stay inside what the description and constraints
+allow, and check each one against your reference solution in your head.
+Each input is a list of positional arguments matching params.
+JSON shape: {{"inputs": [[...], [...]], "targets": ["skill for input 0", "skill for input 1"]}}"""
 
 
 def tester_attack(*, task: TaskSpec, lessons: str, coder_code: str | None = None) -> str:
@@ -244,9 +291,32 @@ def paired_prompt(
     previous: str = "",
     feedback: str = "",
     with_reference: bool = False,
+    kind: str = "suite",
 ) -> str:
-    """Public fixed-task view. The Tester never receives a Coder turn."""
+    """Public fixed-task view. The Tester never receives a Coder turn.
+
+    ``kind`` selects an optional Tester correction turn (off unless configured):
+    ``"fix"`` rewrites a reference that failed the public examples, ``"refill"`` replaces
+    rejected inputs. Neither shows the Tester any Coder output or hidden test.
+    """
     public = _untrusted("problem", problem)
+    if role == "tester" and kind == "fix":
+        return f"""Your REFERENCE implementation of {entry} failed the worked examples in the
+problem statement, so it cannot be used to compute expected answers.
+{public}
+{_untrusted("previous_reference", previous)}
+{_untrusted("example_check", feedback)}
+Rewrite the reference so it reproduces every worked example. Make it simple, slow if needed,
+but certainly correct, using only the Python standard library.
+JSON shape: {{"reference": "complete Python source defining {entry}"}}"""
+    if role == "tester" and kind == "refill":
+        return f"""Some of your test inputs for {entry} could not be used.
+{public}
+{_untrusted("rejected_inputs", feedback)}
+Write replacement inputs that the problem statement allows: the right number of positional
+arguments with the right types, small, and handled by a correct implementation.
+Give up to 8 positional argument lists.
+JSON shape: {{"inputs": [[...], [...]]}}"""
     if role == "tester" and with_reference:
         return f"""Write test INPUTS that would expose bugs in implementations of {entry}.
 Also write your own REFERENCE implementation of {entry}: its outputs on your inputs are the
