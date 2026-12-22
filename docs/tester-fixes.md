@@ -78,10 +78,35 @@ Rules that keep the measurements honest:
 - The Tester never sees the Coder's code, the hidden tests or the canonical solution. The correction prompts show only the Tester's own task, its reference, and what the sandbox reported. Tests check this.
 - Run every condition with the same settings. Earlier runs are reproducible with all three switches off.
 
-## Before and after
+## Results: smoke set, 22 December
 
-Compare one smoke run and one small generation loop with the same model and seed, before and after. The targets are:
+Paired smoke set (8 problems), one run per setting, temperature 0.7. "Before" is the 21 December run on main (no fixes) for GPT-OSS and Granite, and a run with `configs/paired_no_fixes.yaml` for Qwen. "After" has all five fixes on.
 
-- references that fail their examples: below 25% (now 56% in the loop pilot)
-- valid Tester inputs: above 80% (now 33–59% in the smoke runs)
-- tasks with at least one valid test
+| | Qwen3.5-9B before | Qwen3.5-9B after | GPT-OSS-20B before | GPT-OSS-20B after | Granite 4.2 8B before | Granite 4.2 8B after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Valid Tester inputs | 42/96 (44%) | 107/120 (89%) | 47/96 (49%) | 108/125 (86%) | 46/96 (48%) | 107/128 (84%) |
+| Problems with tests | 4/8 | 8/8 | 4/8 | 8/8 | 4/8 | 8/8 |
+| Wrong argument count | 49 | 3 | not logged | 0 | not logged | 4 |
+| Refill: valid / written | – | 18/24 | – | 21/29 | – | 19/32 |
+| Expected outputs correct | 42/42 | 107/107 | 47/47 | 99/103 (96%) | 46/46 | 102/107 (95%) |
+| A → B (solved of 8) | 7 → 7 | 7 → 7 | 8 → 8 | 8 → 7 | 7 → 7 | 7 → 7 |
+| Cost (USD) | 0.0007 | 0.0011 | 0.0006 | 0.0009 | 0.0008 | 0.0009 |
+
+A run with the first four fixes but no format hint (Qwen) reached 59/148 valid inputs (40%) and 5/8 problems with tests; the refill round recovered 9 of 52. The format hint did most of the work.
+
+What changed:
+
+- The target of more than 80% valid inputs is met for all three models, and every problem now has tests.
+- Qwen's Tester caught the one problem its Coder got wrong (detection 1 of 1). Before, no test reached that problem. The Coder still failed to fix it in three repairs.
+- The reference-retry fix was not exercised: the smoke problems have no worked examples. HumanEval+ has them.
+
+## New finding: wrong expected outputs now mislead the Coder
+
+With few valid inputs, every expected output was correct. With many, the Tester's reference sometimes computes a wrong answer: 4 of 103 for GPT-OSS and 5 of 107 for Granite. For GPT-OSS this cost a problem. The Coder solved all 8 at first; wrong expected outputs made two correct solutions look broken (2 apparent false alarms), and the Coder "repaired" one of them into a wrong solution (8 → 7).
+
+So the bottleneck has moved from "no usable tests" to "tests whose answers may be wrong". This is part of what the study measures (Tester errors misleading the Coder) and should be reported: output accuracy, apparent false alarms and regressions are already in `summary.json`. Whether to reduce it is a design decision for the team. Options include requiring two independent Tester references to agree, or telling the Coder during repair that a test may itself be wrong.
+
+## Next
+
+- Merge after review, then run the HumanEval+ pilot (20 problems) to exercise the reference retry on real worked examples.
+- Decide whether and how to reduce wrong expected outputs (see above).
