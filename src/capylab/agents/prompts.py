@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 
+from capylab.agents.task_demos import FIXED_DEMO
 from capylab.schemas import TaskSpec
 
 UNTRUSTED_RULE = (
@@ -38,20 +39,7 @@ SOLO_SYSTEM = f"""You are a single agent that designs Python function-level prog
 solves them, and then tests your own solution with adversarial inputs. Use only the Python
 standard library; tasks must be pure functions. {UNTRUSTED_RULE} {JSON_RULE}"""
 
-TASK_SHAPE = {
-    "title": "short title",
-    "description": "precise specification of behaviour, including edge cases",
-    "function_name": "snake_case_name",
-    "params": [{"name": "text", "type": "str"}],
-    "returns": "float",
-    "examples": [{"args": ["$1,299.50"], "expected": 1299.5, "why": "thousands separator"}],
-    "constraints": ["len(text) <= 100"],
-    "difficulty": 3,
-    "target_skills": ["parsing", "edge_cases"],
-    "builds_on_memory": ["L1234abcd"],
-    "rationale": "why this task is harder than the last generation",
-    "reference_solution": "def snake_case_name(text):\n    ...",
-}
+TASK_SHAPE = FIXED_DEMO  # the original single demo; see agents/task_demos.py
 
 PARAM_TYPES_NOTE = (
     "Allowed param types: int, float, str, bool, list[int], list[float], list[str], dict."
@@ -144,6 +132,7 @@ def tester_propose(
     difficulty_range: tuple[int, int],
     recent_titles: list[str],
     forced_skill: str | None = None,
+    demo: dict | None = None,
 ) -> str:
     lo, hi = difficulty_range
     titles = "\n".join(f"- {t}" for t in recent_titles[-15:]) or "(none yet)"
@@ -174,12 +163,21 @@ Rules:
 - target_skills: 1 to 4 short snake_case skill names (reuse names from the weakness map when they fit).{forced}
 - {LENGTH_LIMITS_NOTE}
 
-JSON shape:
-{json.dumps(TASK_SHAPE, indent=2)}"""
+{_demo_intro(demo)}
+{json.dumps(demo or TASK_SHAPE, indent=2)}"""
+
+
+def _demo_intro(demo: dict | None) -> str:
+    if demo is None:
+        return "JSON shape:"
+    return (
+        "JSON shape, shown with one example task. Its topic and skills are only an "
+        "illustration: design your own task for the Coder's weak skills."
+    )
 
 
 def tester_fix_reference(
-    *, task: TaskSpec, errors: list[str], attempt: int, max_attempts: int
+    *, task: TaskSpec, errors: list[str], attempt: int, max_attempts: int, demo: dict | None = None
 ) -> str:
     """One bounded correction after the reference failed its own examples."""
     problems = "\n".join(f"- {e}" for e in errors[:6])
@@ -197,8 +195,8 @@ task idea, function_name and params. Every example must be reproduced exactly.
 - {LENGTH_LIMITS_NOTE}
 Return the complete corrected task.
 
-JSON shape:
-{json.dumps(TASK_SHAPE, indent=2)}"""
+{_demo_intro(demo)}
+{json.dumps(demo or TASK_SHAPE, indent=2)}"""
 
 
 def tester_refill(*, task: TaskSpec, rejected: list[str], wanted: int, shape: bool = False) -> str:

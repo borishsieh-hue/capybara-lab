@@ -108,6 +108,14 @@ With few valid inputs, every expected output was correct. With many, the Tester'
 
 So the bottleneck has moved from "no usable tests" to "tests whose answers may be wrong". This is part of what the study measures (Tester errors misleading the Coder) and should be reported: output accuracy, apparent false alarms and regressions are already in `summary.json`. Whether to reduce it is a design decision for the team. Options include requiring two independent Tester references to agree, or telling the Coder during repair that a test may itself be wrong.
 
+## 6. Rotating demo tasks in the proposal prompt (22 December)
+
+After the five fixes, a repeat of Chitse's loop pilot (GPT-OSS-20B, conditions 01 and 03, 4 × 5 tasks, seed 42) still rejected 9 and 14 of 20 tasks: 15 of 20 references failed their own examples at first in both conditions. The reference retry fixed 6 and 1 of them. The failures were 61 references raising `ValueError` on their own examples and 58 wrong values, almost all in formatted-string parsers (money, units, comma placement). One error quoted `1,299.50`, the value from the prompt's only demo: a currency parser with the skills `parsing` and `edge_cases`.
+
+The proposal prompt now shows one of seven demo tasks from different areas (arrays, strings, number theory, duplicates, simulation, floats, counting), drawn per proposal from the run's random generator, and says the demo is only an illustration. Every demo's reference reproduces its examples (tested). `loop.task_demo: fixed` restores the original single demo. Synthetic-data work makes the same point: Code Alpaca drew on 21 seed tasks with one template, while OSS-Instruct varies the seed per problem to reduce bias (Magicoder, ICML 2024).
+
+Not done yet, pending a team decision: computing example outputs from the reference (as Absolute Zero does) and requiring two independent references to agree (as CodeT and ClarifyGPT use for selection and ambiguity detection).
+
 ## Next
 
 - Merge after review, then run the HumanEval+ pilot (20 problems) to exercise the reference retry on real worked examples.

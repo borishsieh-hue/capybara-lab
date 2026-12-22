@@ -192,6 +192,10 @@ class LoopConfig(BaseModel):
     refill_invalid_inputs: bool = True
     # Spell out the attack-input format for the task's signature, with an example.
     input_shape_hint: bool = True
+    # The example task in the proposal prompt. rotate: one of several demos from different
+    # areas, drawn per proposal (agents/task_demos.py). fixed: the original currency parser,
+    # to reproduce runs made before this option.
+    task_demo: Literal["rotate", "fixed"] = "rotate"
 
     @model_validator(mode="after")
     def _band(self) -> LoopConfig:
