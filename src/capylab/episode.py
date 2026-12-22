@@ -27,6 +27,7 @@ with warnings.catch_warnings(), contextlib.redirect_stderr(io.StringIO()):
     from langgraph.graph import END, StateGraph
 
 from capylab.agents import prompts
+from capylab.agents.task_demos import DEMOS
 from capylab.config import AgentMode, ExperimentConfig
 from capylab.diagnostics import reason_counts, reference_error_kinds
 from capylab.judge import check_reference, compute_expected, failure_feedback, judge
@@ -163,6 +164,10 @@ def build_episode_graph(env: EpisodeEnv):
                 forced_skill=env.cfg.loop.forced_skill,
             )
 
+        demo = None
+        if env.cfg.loop.task_demo == "rotate":
+            demo = env.rng.choice(DEMOS)
+            env.tracer.event("task_demo", demo=demo["function_name"])
         res = _call(
             env,
             "tester",
@@ -174,6 +179,7 @@ def build_episode_graph(env: EpisodeEnv):
                 difficulty_range=env.difficulty_range,
                 recent_titles=env.recent_titles,
                 forced_skill=env.cfg.loop.forced_skill,
+                demo=demo,
             ),
             TaskSpec,
             validator=task_rules,
@@ -201,7 +207,7 @@ def build_episode_graph(env: EpisodeEnv):
                 "tester",
                 "fix_reference",
                 prompts.tester_fix_reference(
-                    task=task, errors=ref_errors, attempt=fixes, max_attempts=max_fixes
+                    task=task, errors=ref_errors, attempt=fixes, max_attempts=max_fixes, demo=demo
                 ),
                 TaskSpec,
                 validator=task_rules,
