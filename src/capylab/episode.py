@@ -28,6 +28,7 @@ with warnings.catch_warnings(), contextlib.redirect_stderr(io.StringIO()):
 
 from capylab.agents import prompts
 from capylab.config import AgentMode, ExperimentConfig
+from capylab.diagnostics import reason_counts, reference_error_kinds
 from capylab.judge import check_reference, compute_expected, failure_feedback, judge
 from capylab.llm.base import LLMClient, Message
 from capylab.llm.structured import structured_call
@@ -84,6 +85,8 @@ class EpisodeState(TypedDict, total=False):
     end_reason: str
     score: dict[str, Any]
     proposed_lessons: list[str]
+    reference_retries: int  # Tester corrections after check_reference (0 when off)
+    refill: dict[str, Any]  # the optional invalid-input refill round, when it ran
 
 
 def _system(env: EpisodeEnv, role: str) -> Message:
@@ -150,6 +153,16 @@ def build_episode_graph(env: EpisodeEnv):
             # only steer retrieval by the weakness map when the Tester is allowed to see it
             query += " " + " ".join(env.weakness_map.splitlines()[1:4])
         tester_mem = _lessons_for(env, query) if tester_reads else []
+
+        def task_rules(t: TaskSpec) -> list[str]:
+            return validate_task(
+                t,
+                difficulty_range=env.difficulty_range,
+                known_lesson_ids=tester_known_ids,
+                past_descriptions=env.store.past_descriptions(),
+                forced_skill=env.cfg.loop.forced_skill,
+            )
+
         res = _call(
             env,
             "tester",
@@ -163,33 +176,66 @@ def build_episode_graph(env: EpisodeEnv):
                 forced_skill=env.cfg.loop.forced_skill,
             ),
             TaskSpec,
-            validator=lambda t: validate_task(
-                t,
-                difficulty_range=env.difficulty_range,
-                known_lesson_ids=tester_known_ids,
-                past_descriptions=env.store.past_descriptions(),
-                forced_skill=env.cfg.loop.forced_skill,
-            ),
+            validator=task_rules,
         )
         if res.value is None:
+            errors = res.errors[-1] if res.errors else ["no task"]
+            env.tracer.event("task_rejected", stage="schema", errors=errors)
             return {
                 "task": None,
-                "task_errors": res.errors[-1] if res.errors else ["no task"],
+                "task_errors": errors,
                 "end_reason": "task_schema_failed",
             }
         task = res.value
         ref_errors = check_reference(task, env.sandbox)
-        env.tracer.event("check_reference", errors=ref_errors)
+        env.tracer.event(
+            "check_reference", errors=ref_errors, kinds=reference_error_kinds(ref_errors)
+        )
+        # Optional bounded correction (loop.reference_retries, default 0 = discard).
+        max_fixes = env.cfg.loop.reference_retries
+        fixes = 0
+        while ref_errors and fixes < max_fixes:
+            fixes += 1
+            fix = _call(
+                env,
+                "tester",
+                "fix_reference",
+                prompts.tester_fix_reference(
+                    task=task, errors=ref_errors, attempt=fixes, max_attempts=max_fixes
+                ),
+                TaskSpec,
+                validator=task_rules,
+            )
+            if fix.value is None:
+                env.tracer.event(
+                    "reference_retry",
+                    attempt=fixes,
+                    outcome="schema_failed",
+                    errors=fix.errors[-1] if fix.errors else [],
+                )
+                continue
+            task = fix.value
+            ref_errors = check_reference(task, env.sandbox)
+            env.tracer.event(
+                "reference_retry",
+                attempt=fixes,
+                outcome="still_failing" if ref_errors else "fixed",
+                errors=ref_errors,
+                kinds=reference_error_kinds(ref_errors),
+            )
         if ref_errors:
+            env.tracer.event("task_rejected", stage="reference", errors=ref_errors, retries=fixes)
             return {
                 "task": task.model_dump(),
                 "task_errors": ref_errors,
                 "end_reason": "task_invalid",
+                "reference_retries": fixes,
             }
         return {
             "task": task.model_dump(),
             "task_errors": [],
             "tester_lessons": [m.id for m in tester_mem],
+            "reference_retries": fixes,
         }
 
     def after_propose(state: EpisodeState) -> str:
@@ -235,7 +281,10 @@ def build_episode_graph(env: EpisodeEnv):
             "tester",
             "attack",
             prompts.tester_attack(
-                task=task, lessons=lessons_text(state.get("tester_lessons", [])), coder_code=own
+                task=task,
+                lessons=lessons_text(state.get("tester_lessons", [])),
+                coder_code=own,
+                shape=env.cfg.loop.input_shape_hint,
             ),
             AttackTests,
             validator=lambda a: validate_attack(a, task),
@@ -247,12 +296,67 @@ def build_episode_graph(env: EpisodeEnv):
             else [task.target_skills[0]] * len(inputs)
         )
         expected = compute_expected(task, inputs, env.sandbox)
-        return {
-            "inputs": inputs,
-            "targets": targets,
-            "expected": _exec_to_dict(expected),
-            "repairs": 0,
-        }
+        out: EpisodeState = {}
+        if expected.usable:
+            bad = [i for i, r in enumerate(expected.results) if not r.ok]
+            env.tracer.event(
+                "expected",
+                n_inputs=len(inputs),
+                n_invalid=len(bad),
+                reasons=reason_counts(expected.results[i].error for i in bad),
+                fallback_to_examples=res.value is None,
+            )
+            # Optional single refill round (loop.refill_invalid_inputs, default off).
+            if bad and res.value is not None and env.cfg.loop.refill_invalid_inputs:
+                rejected = [f"{inputs[i]!r}: {expected.results[i].error}" for i in bad]
+                more = _call(
+                    env,
+                    "tester",
+                    "refill_inputs",
+                    prompts.tester_refill(
+                        task=task,
+                        rejected=rejected,
+                        wanted=len(bad),
+                        shape=env.cfg.loop.input_shape_hint,
+                    ),
+                    AttackTests,
+                    validator=lambda a: validate_attack(a, task),
+                )
+                keep = [i for i in range(len(inputs)) if i not in set(bad)]
+                new_inputs = more.value.inputs[: len(bad)] if more.value else []
+                if more.value and more.value.targets:
+                    new_targets = more.value.targets[: len(bad)]
+                else:
+                    new_targets = [task.target_skills[0]] * len(new_inputs)
+                inputs = [inputs[i] for i in keep] + new_inputs
+                targets = [targets[i] for i in keep] + new_targets
+                expected = compute_expected(task, inputs, env.sandbox)
+                added = expected.results[len(keep) :] if expected.usable else []
+                refill = {
+                    "replaced": len(bad),
+                    "proposed": len(new_inputs),
+                    "valid": sum(r.ok for r in added),
+                    "reasons": reason_counts(r.error for r in added if not r.ok),
+                }
+                env.tracer.event("refill_inputs", **refill)
+                out["refill"] = refill
+        else:
+            env.tracer.event(
+                "expected",
+                n_inputs=len(inputs),
+                n_invalid=len(inputs),
+                reasons={"reference_unusable": len(inputs)},
+                fallback_to_examples=res.value is None,
+            )
+        out.update(
+            {
+                "inputs": inputs,
+                "targets": targets,
+                "expected": _exec_to_dict(expected),
+                "repairs": 0,
+            }
+        )
+        return out
 
     def judge_node(state: EpisodeState) -> EpisodeState:
         task = TaskSpec.model_validate(state["task"])

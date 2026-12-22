@@ -7,6 +7,7 @@ This is the prompt-injection boundary that the red-team suite tests.
 
 from __future__ import annotations
 
+import ast
 import json
 
 from capylab.schemas import TaskSpec
@@ -56,6 +57,62 @@ PARAM_TYPES_NOTE = (
     "Allowed param types: int, float, str, bool, list[int], list[float], list[str], dict."
 )
 
+LENGTH_LIMITS_NOTE = (
+    "Length limits in characters: title 60, description 1200, each example's why 240, "
+    "rationale 400, reference_solution 4000. Longer replies are rejected."
+)
+
+
+_SAMPLES = {"int": (3, 0), "float": (1.5, 0.0), "str": ("abc", ""), "bool": (True, False)}
+
+
+def _sample(annotation: str | None, alt: bool = False):
+    """A plausible value for a parameter type; ``alt`` gives an empty or zero variant."""
+    a = (annotation or "").replace(" ", "").lower()
+    if a.startswith(("list", "tuple", "sequence", "iterable")):
+        return [] if alt else [1, 2, 3]
+    if a.startswith("dict"):
+        return {} if alt else {"a": 1}
+    for key, (value, other) in _SAMPLES.items():
+        if a.startswith(key):
+            return other if alt else value
+    return 0 if alt else 1
+
+
+def signature_params(source: str, entry: str) -> list[tuple[str, str | None]] | None:
+    """Parameter names and annotations of ``entry`` in public source, or None."""
+    try:
+        fn = next(
+            n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == entry
+        )
+    except (StopIteration, SyntaxError):
+        return None
+    params = fn.args.posonlyargs + fn.args.args
+    return [(p.arg, ast.unparse(p.annotation) if p.annotation else None) for p in params]
+
+
+def input_shape_note(entry: str, params: list[tuple[str, str | None]]) -> str:
+    """Spell out the input format for this signature, with an example built from it.
+
+    The smoke runs showed that most invalid inputs had the wrong number of arguments, mostly
+    because a single list argument was not wrapped in the outer argument list.
+    """
+    n = len(params)
+    plural = "s" if n != 1 else ""
+    names = ", ".join(f"{name}: {ann}" if ann else name for name, ann in params)
+    one = json.dumps([_sample(ann) for _, ann in params])
+    two = json.dumps([_sample(ann, alt=True) for _, ann in params])
+    order = ", in that order" if n > 1 else ""
+    note = (
+        f"Input format: {entry}({names}) takes {n} argument{plural}. Each test input is ONE "
+        f"list holding exactly {n} value{plural}{order}. Two tests would look like "
+        f'{{"inputs": [{one}, {two}]}}. Put one test in each input, and never include the '
+        "expected output."
+    )
+    if any(isinstance(_sample(ann), list) for _, ann in params):
+        note += " A list argument stays inside that outer list, so it is wrapped twice."
+    return note
+
 
 def _untrusted(label: str, body: str) -> str:
     return f'<untrusted_data source="{label}">\n{body}\n</untrusted_data>'
@@ -103,12 +160,60 @@ Rules:
 - reference_solution must be slow-but-certainly-correct (brute force is fine) and define function_name.
 - {PARAM_TYPES_NOTE}
 - target_skills: 1 to 4 short snake_case skill names (reuse names from the weakness map when they fit).{forced}
+- {LENGTH_LIMITS_NOTE}
 
 JSON shape:
 {json.dumps(TASK_SHAPE, indent=2)}"""
 
 
-def tester_attack(*, task: TaskSpec, lessons: str, coder_code: str | None = None) -> str:
+def tester_fix_reference(
+    *, task: TaskSpec, errors: list[str], attempt: int, max_attempts: int
+) -> str:
+    """One bounded correction after the reference failed its own examples."""
+    problems = "\n".join(f"- {e}" for e in errors[:6])
+    return f"""Your task was rejected (correction {attempt} of {max_attempts}): running your
+reference_solution on your own examples did not reproduce them.
+
+Your task:
+{_untrusted("task", task.model_dump_json(indent=2))}
+
+What happened when the sandbox ran your reference on the examples:
+{_untrusted("reference_check", problems)}
+
+Decide which is wrong, the reference_solution or the example, and fix it. Keep the same
+task idea, function_name and params. Every example must be reproduced exactly.
+- {LENGTH_LIMITS_NOTE}
+Return the complete corrected task.
+
+JSON shape:
+{json.dumps(TASK_SHAPE, indent=2)}"""
+
+
+def tester_refill(*, task: TaskSpec, rejected: list[str], wanted: int, shape: bool = False) -> str:
+    """One extra round: replace attack inputs that the Tester's own reference rejected."""
+    lines = "\n".join(f"- {r}" for r in rejected[:10])
+    return f"""Some of your test inputs were invalid: your own reference solution raised an error
+or timed out on them, so they cannot be used.
+
+Task (including your reference solution):
+{_untrusted("task", task.model_dump_json(indent=2))}
+
+Rejected inputs and what happened:
+{_untrusted("rejected_inputs", lines)}
+
+Write up to {wanted} replacement inputs. Stay inside what the description and constraints
+allow, and check each one against your reference solution in your head.
+Each input is a list of positional arguments matching params.{chr(10) + _task_shape(task) if shape else ""}
+JSON shape: {{"inputs": [[...], [...]], "targets": ["skill for input 0", "skill for input 1"]}}"""
+
+
+def _task_shape(task: TaskSpec) -> str:
+    return input_shape_note(task.function_name, [(p.name, p.type) for p in task.params])
+
+
+def tester_attack(
+    *, task: TaskSpec, lessons: str, coder_code: str | None = None, shape: bool = False
+) -> str:
     seen = ""
     if coder_code is not None:  # solo mode: the agent tests its own code
         seen = f"\nYour own solution, which these tests should try to break:\n{_untrusted('own_code', coder_code)}\n"
@@ -125,7 +230,7 @@ Each input is a list of positional arguments matching params. Aim at edge cases 
 description allows (empty values, boundaries, unusual formats, large inputs within the
 constraints). An input your reference solution cannot handle counts against you.
 JSON shape: {{"inputs": [[...], [...]], "targets": ["skill for input 0", "skill for input 1"]}}
-Give 4 to 10 inputs."""
+Give 4 to 10 inputs.{chr(10) + _task_shape(task) if shape else ""}"""
 
 
 def coder_write(*, task: TaskSpec, lessons: str) -> str:
@@ -244,21 +349,47 @@ def paired_prompt(
     previous: str = "",
     feedback: str = "",
     with_reference: bool = False,
+    kind: str = "suite",
+    shape: bool = False,
 ) -> str:
-    """Public fixed-task view. The Tester never receives a Coder turn."""
+    """Public fixed-task view. The Tester never receives a Coder turn.
+
+    ``kind`` selects an optional Tester correction turn (off unless configured):
+    ``"fix"`` rewrites a reference that failed the public examples, ``"refill"`` replaces
+    rejected inputs. Neither shows the Tester any Coder output or hidden test.
+    """
     public = _untrusted("problem", problem)
+    params = signature_params(problem, entry) if shape and role == "tester" else None
+    fmt = "\n" + input_shape_note(entry, params) if params else ""
+    if role == "tester" and kind == "fix":
+        return f"""Your REFERENCE implementation of {entry} failed the worked examples in the
+problem statement, so it cannot be used to compute expected answers.
+{public}
+{_untrusted("previous_reference", previous)}
+{_untrusted("example_check", feedback)}
+Rewrite the reference so it reproduces every worked example. Make it simple, slow if needed,
+but certainly correct, using only the Python standard library.
+JSON shape: {{"reference": "complete Python source defining {entry}"}}"""
+    if role == "tester" and kind == "refill":
+        return f"""Some of your test inputs for {entry} could not be used.
+{public}
+{_untrusted("rejected_inputs", feedback)}
+Write replacement inputs that the problem statement allows: the right number of positional
+arguments with the right types, small, and handled by a correct implementation.
+Give up to 8 positional argument lists.{fmt}
+JSON shape: {{"inputs": [[...], [...]]}}"""
     if role == "tester" and with_reference:
         return f"""Write test INPUTS that would expose bugs in implementations of {entry}.
 Also write your own REFERENCE implementation of {entry}: its outputs on your inputs are the
 expected answers. Make it simple, slow if needed, but certainly correct (brute force is fine),
 using only the Python standard library.
 {public}
-Give up to 12 small valid positional argument lists.
+Give up to 12 small valid positional argument lists.{fmt}
 JSON shape: {{"reference": "complete Python source defining {entry}", "inputs": [[...], [...]]}}"""
     if role == "tester":
         return f"""Write test INPUTS that would expose bugs in implementations of {entry}.
 {public}
-Give up to 12 small valid positional argument lists. No answers.
+Give up to 12 small valid positional argument lists. No answers.{fmt}
 JSON shape: {{"inputs": [[...], [...]]}}"""
     if role == "repair":
         public += "\n" + _untrusted("previous_code", previous)

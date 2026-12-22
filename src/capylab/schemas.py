@@ -44,7 +44,7 @@ class Example(BaseModel):
 
     args: list[Any] = Field(description="Positional arguments, in the order of params")
     expected: Any = Field(description="Expected return value")
-    why: str = Field(default="", max_length=120)
+    why: str = Field(default="", max_length=240)
 
 
 class TaskSpec(BaseModel):
@@ -53,7 +53,7 @@ class TaskSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=3, max_length=60)
-    description: str = Field(min_length=10, max_length=600)
+    description: str = Field(min_length=10, max_length=1200)
     function_name: str = Field(pattern=IDENT_PATTERN, max_length=40)
     params: list[Param] = Field(min_length=1, max_length=4)
     returns: str = Field(max_length=40)
@@ -62,7 +62,7 @@ class TaskSpec(BaseModel):
     difficulty: int = Field(ge=1, le=10)
     target_skills: list[str] = Field(min_length=1, max_length=4)
     builds_on_memory: list[str] = Field(default_factory=list, max_length=6)
-    rationale: str = Field(default="", max_length=200)
+    rationale: str = Field(default="", max_length=400)
     reference_solution: str = Field(
         min_length=10,
         max_length=4000,

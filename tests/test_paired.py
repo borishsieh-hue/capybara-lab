@@ -222,7 +222,9 @@ def test_wrong_tester_reference_can_cause_a_regression(sandbox):
 )
 def test_reference_must_pass_public_examples(sandbox, reference, rejected):
     script = Script({"code": BAD}, {"reference": reference, "inputs": [[2]]}, GOOD_REPLY)
-    row = Pair(TESTER, script, sandbox, Tracer(None, "r"), EXAMPLE_PROBLEM).run()
+    # the original rule: no correction turn (corrections are tested in test_tester_fixes.py)
+    cfg = TESTER.model_copy(update={"reference_retries": 0})
+    row = Pair(cfg, script, sandbox, Tracer(None, "r"), EXAMPLE_PROBLEM).run()
     assert row["examples_checked"] == 1 and row["reference_rejected"] is rejected
     if rejected:
         assert row["stop"] == "reference_failed_examples" and row["valid"] == 0

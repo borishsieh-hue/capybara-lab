@@ -276,6 +276,17 @@ class SimulatedLLM:
             return self._respond(full, full, (seed or 0) + 1)
         if "Judge this proposed lesson." in user:
             return self._curate(user)
+        # Tester corrections (PR #17): the simulator answers with a correct version.
+        if "Your task was rejected (correction" in user:
+            return self._fix_task(user)
+        if "Some of your test inputs were invalid" in user:
+            return self._refill(user)
+        if user.startswith("Your REFERENCE implementation of "):
+            name = _find_heldout(user)
+            return json.dumps(_with_reference({}, user, name) if name else {"reference": ""})
+        if user.startswith("Some of your test inputs for "):
+            name = _find_heldout(user)
+            return json.dumps({"inputs": HELDOUT_TYPICAL[name] if name else [[]]})
         if "Design ONE new task" in user:
             return self._propose(user, seed)
         if "Write adversarial test INPUTS" in user:
@@ -322,6 +333,23 @@ class SimulatedLLM:
             "reference_solution": t.reference,
         }
         return json.dumps(spec)
+
+    def _fix_task(self, user: str) -> str:
+        t = _find_task(user)
+        m = re.search(r'<untrusted_data source="task">\n(.*?)\n</untrusted_data>', user, re.S)
+        if t is None or m is None:
+            return json.dumps({"error": "simulator cannot find the task"})
+        spec = json.loads(m.group(1))
+        spec["reference_solution"] = t.reference
+        spec["examples"] = [{"args": a, "expected": e, "why": "basic"} for a, e in t.examples]
+        return json.dumps(spec)
+
+    def _refill(self, user: str) -> str:
+        t = _find_task(user)
+        if t is None:
+            return json.dumps({"inputs": [[]], "targets": []})
+        inputs = list(t.typical_inputs)
+        return json.dumps({"inputs": inputs, "targets": [t.skill] * len(inputs)})
 
     def _attack(self, user: str) -> str:
         t = _find_task(user)

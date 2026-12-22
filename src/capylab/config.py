@@ -113,6 +113,15 @@ class PairedConfig(BaseModel):
     # reference and the sandbox runs it (main protocol, as in the generation loop).
     # "oracle": the benchmark's canonical solution (upper bound; the Tester never errs).
     expected_from: Literal["tester", "oracle"] = "tester"
+    # Tester corrections (expected_from: tester only). On by default; see LoopConfig.
+    # reference_retries: when the Tester's reference fails the problem's public examples,
+    # show it the failure and let it rewrite the reference up to this many times.
+    # refill_invalid_inputs: show the Tester its rejected inputs once, with reasons, and add
+    # any valid replacements to the suite.
+    reference_retries: int = Field(1, ge=0, le=3)
+    refill_invalid_inputs: bool = True
+    # Spell out the input format for the signature, with an example built from it.
+    input_shape_hint: bool = True
     # Input and output USD per million tokens, supplied together or left unknown.
     rates: tuple[float, float] | None = None
 
@@ -152,6 +161,17 @@ class LoopConfig(BaseModel):
     # Positive control for metric sensitivity: every task must target this skill.
     # Not a memory condition; it shows the diversity metrics can detect a known collapse.
     forced_skill: str | None = None
+    # Tester corrections, on by default since PR #17. Each correction is logged as its own
+    # trace event, separate from schema retries and Coder repairs. To reproduce a run made
+    # before PR #17 (or to resume one), set reference_retries: 0 and refill_invalid_inputs: false.
+    # When the reference does not reproduce its own examples, show the Tester the mismatch
+    # and let it correct the task up to this many times (0 = discard, the original rule).
+    reference_retries: int = Field(default=1, ge=0, le=3)
+    # When some attack inputs are invalid (the reference raises or times out on them), show
+    # the Tester those inputs with their errors once and ask for replacements.
+    refill_invalid_inputs: bool = True
+    # Spell out the attack-input format for the task's signature, with an example.
+    input_shape_hint: bool = True
 
     @model_validator(mode="after")
     def _band(self) -> LoopConfig:
