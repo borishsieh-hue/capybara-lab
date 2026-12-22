@@ -80,9 +80,11 @@ Rules that keep the measurements honest:
 
 ## Results: smoke set, 22 December
 
-Paired smoke set (8 problems), one run per setting, temperature 0.7. "Before" is the 21 December run on main (no fixes) for GPT-OSS and Granite, and a run with `configs/paired_no_fixes.yaml` for Qwen. "After" has all five fixes on.
+**Correction (22 Dec):** the `granite-4.2-8b` runs were answered by `Qwen/Qwen3.5-9B`. DeepInfra forwards requests for this retired model to a replacement without failing, and the provider-reported model in every reply of `granite-smoke` and `granite-after-2` is Qwen3.5-9B (`python scripts/served_models.py`). Treat the "Granite" columns as two more Qwen3.5-9B runs. Since PR #19, a run like this stops with a model-mismatch error.
 
-| | Qwen3.5-9B before | Qwen3.5-9B after | GPT-OSS-20B before | GPT-OSS-20B after | Granite 4.2 8B before | Granite 4.2 8B after |
+Paired smoke set (8 problems), one run per setting, temperature 0.7. "Before" is the 21 December run on main (no fixes) for GPT-OSS and Granite, and a run with `configs/paired_no_fixes.yaml` for Qwen. "After" has all five fixes on. *Requested as Granite 4.2 8B, answered by Qwen3.5-9B (see the correction above).
+
+| | Qwen3.5-9B before | Qwen3.5-9B after | GPT-OSS-20B before | GPT-OSS-20B after | "Granite" before* | "Granite" after* |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Valid Tester inputs | 42/96 (44%) | 107/120 (89%) | 47/96 (49%) | 108/125 (86%) | 46/96 (48%) | 107/128 (84%) |
 | Problems with tests | 4/8 | 8/8 | 4/8 | 8/8 | 4/8 | 8/8 |
@@ -96,13 +98,13 @@ A run with the first four fixes but no format hint (Qwen) reached 59/148 valid i
 
 What changed:
 
-- The target of more than 80% valid inputs is met for all three models, and every problem now has tests.
+- The target of more than 80% valid inputs is met for both models (and in all three Qwen runs: 89%, and 84% in the run requested as Granite), and every problem now has tests. The two Qwen runs show the run-to-run spread at temperature 0.7.
 - Qwen's Tester caught the one problem its Coder got wrong (detection 1 of 1). Before, no test reached that problem. The Coder still failed to fix it in three repairs.
 - The reference-retry fix was not exercised: the smoke problems have no worked examples. HumanEval+ has them.
 
 ## New finding: wrong expected outputs now mislead the Coder
 
-With few valid inputs, every expected output was correct. With many, the Tester's reference sometimes computes a wrong answer: 4 of 103 for GPT-OSS and 5 of 107 for Granite. For GPT-OSS this cost a problem. The Coder solved all 8 at first; wrong expected outputs made two correct solutions look broken (2 apparent false alarms), and the Coder "repaired" one of them into a wrong solution (8 → 7).
+With few valid inputs, every expected output was correct. With many, the Tester's reference sometimes computes a wrong answer: 4 of 103 for GPT-OSS and 5 of 107 in the second Qwen run (requested as Granite). For GPT-OSS this cost a problem. The Coder solved all 8 at first; wrong expected outputs made two correct solutions look broken (2 apparent false alarms), and the Coder "repaired" one of them into a wrong solution (8 → 7).
 
 So the bottleneck has moved from "no usable tests" to "tests whose answers may be wrong". This is part of what the study measures (Tester errors misleading the Coder) and should be reported: output accuracy, apparent false alarms and regressions are already in `summary.json`. Whether to reduce it is a design decision for the team. Options include requiring two independent Tester references to agree, or telling the Coder during repair that a test may itself be wrong.
 
