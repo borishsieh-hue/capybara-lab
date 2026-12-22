@@ -1,0 +1,10 @@
+# Same as paired.yaml, with the PR #17 Tester corrections switched off.
+# Use it to reproduce or resume runs made before PR #17, or as the "before" run
+# in a before/after comparison. Rejection reasons are still logged.
+source: smoke
+expected_from: tester
+reference_retries: 0
+refill_invalid_inputs: false
+llm: {}
+sandbox:
+  backend: docker
