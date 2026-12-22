@@ -1,0 +1,10 @@
+# Paired A/B pilot on 20 HumanEval+ problems (seeded sample; same 20 for every model).
+# Hidden tests: up to 30 base+plus inputs per problem. Tester fixes are on (PR #17).
+# Needs the optional dependency: uv pip install -e ".[dev,heldout]"
+source: humaneval+
+limit: 20
+seed: 42
+expected_from: tester
+llm: {}
+sandbox:
+  backend: docker

@@ -100,17 +100,29 @@ def input_shape_note(entry: str, params: list[tuple[str, str | None]]) -> str:
     n = len(params)
     plural = "s" if n != 1 else ""
     names = ", ".join(f"{name}: {ann}" if ann else name for name, ann in params)
-    one = json.dumps([_sample(ann) for _, ann in params])
-    two = json.dumps([_sample(ann, alt=True) for _, ann in params])
+
+    def render(alt: bool) -> str:
+        # An unannotated parameter gets a placeholder: a guessed value could mislead.
+        parts = [json.dumps(_sample(ann, alt)) if ann else f"<{name}>" for name, ann in params]
+        return "[" + ", ".join(parts) + "]"
+
     order = ", in that order" if n > 1 else ""
+    if all(ann for _, ann in params):
+        example = f'Two tests would look like {{"inputs": [{render(False)}, {render(True)}]}}.'
+    else:
+        example = f"Each input looks like {render(False)}."
     note = (
         f"Input format: {entry}({names}) takes {n} argument{plural}. Each test input is ONE "
-        f"list holding exactly {n} value{plural}{order}. Two tests would look like "
-        f'{{"inputs": [{one}, {two}]}}. Put one test in each input, and never include the '
-        "expected output."
+        f"list holding exactly {n} value{plural}{order}. {example} Put one test in each "
+        "input, and never include the expected output."
     )
-    if any(isinstance(_sample(ann), list) for _, ann in params):
+    if any(isinstance(_sample(ann), list) for _, ann in params if ann):
         note += " A list argument stays inside that outer list, so it is wrapped twice."
+    elif any(not ann for _, ann in params):
+        note += (
+            " If an argument is a list, it stays inside that outer list, so it is wrapped "
+            "twice, for example [[1, 2, 3]]."
+        )
     return note
 
 
