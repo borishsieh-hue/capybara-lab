@@ -9,6 +9,9 @@ htmlcov/
 dist/
 build/
 # experiment outputs (commit selected results deliberately, not by accident)
+# Local runs stay private (the repository is public); only the archived pilot is tracked.
+runs/*
+!runs/generated-pilot/
 results/
 *.db
 .env
