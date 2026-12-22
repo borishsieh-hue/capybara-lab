@@ -35,8 +35,17 @@ def pilot(
     llm: str | None = typer.Option(
         None, help="Model profile from configs/models (see `capylab models`)"
     ),
+    memory_run: Path | None = typer.Option(
+        None, file_okay=False, help="Condition C: generation-loop run whose memory to freeze"
+    ),
+    memory_generation: int | None = typer.Option(
+        None, min=0, help="Condition C: use the snapshot at the end of this generation"
+    ),
+    memory_mode: str = typer.Option(
+        "relevant", help="Condition C: relevant, or a control: random, decoy, empty"
+    ),
 ) -> None:
-    """Fixed-problem Coder-only and Coder + Tester baseline."""
+    """Fixed-problem baselines: Coder alone (A), Coder + Tester (B), and B + frozen memory (C)."""
     import subprocess
 
     import yaml
@@ -60,12 +69,30 @@ def pilot(
             data["llm"] = {"provider": "mock"}
             if data.get("source", "smoke") == "smoke":
                 data["sandbox"] = {"backend": "subprocess"}
+        if memory_run is not None or memory_generation is not None:
+            if memory_run is None or memory_generation is None:
+                raise ValueError("Condition C needs both --memory-run and --memory-generation")
+            if not isinstance(data, dict):
+                raise ValueError("Expected a YAML mapping")
+            data["memory"] = {
+                **(data.get("memory") or {}),
+                "run": str(memory_run),
+                "generation": memory_generation,
+                "mode": memory_mode,
+            }
         cfg = PairedConfig.model_validate(data)
         if dry_run:
             typer.echo(
                 f"Dry run: {cfg.llm.provider}"
                 f"{' ' + cfg.llm.model if cfg.llm.model else ''}, {cfg.sandbox.backend}, "
-                f"up to {cfg.max_repairs} repairs. No calls or writes."
+                f"up to {cfg.max_repairs} repairs"
+                + (
+                    f", memory: {cfg.memory.mode} lessons from {cfg.memory.run} "
+                    f"after generation {cfg.memory.generation}"
+                    if cfg.memory
+                    else ""
+                )
+                + ". No calls or writes."
             )
             return
         if out is None:

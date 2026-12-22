@@ -103,6 +103,19 @@ class SandboxConfig(BaseModel):
     max_output_bytes: int = 200_000
 
 
+class PairedMemory(BaseModel):
+    """Condition C: lessons frozen from one generation of a generation-loop run (read only)."""
+
+    model_config = ConfigDict(extra="forbid")
+    run: str = Field(min_length=1)  # loop run directory containing run.db
+    generation: int = Field(ge=0)  # snapshot as of the end of this generation
+    # relevant: top-k by similarity (C). random / decoy / empty: controls, same prompt format.
+    mode: Literal["relevant", "random", "decoy", "empty"] = "relevant"
+    k: int = Field(4, ge=1, le=12)
+    embedder: str = "hashing"
+    tester_reads: bool = True  # the Tester sees the same lessons (shared pool, as in the loop)
+
+
 class PairedConfig(BaseModel):
     """Independent of the generation loop and all memory controls."""
 
@@ -127,6 +140,8 @@ class PairedConfig(BaseModel):
     refill_invalid_inputs: bool = True
     # Spell out the input format for the signature, with an example built from it.
     input_shape_hint: bool = True
+    # Condition C: add a frozen memory snapshot (None = condition B, no memory block at all).
+    memory: PairedMemory | None = None
     # Input and output USD per million tokens, supplied together or left unknown.
     rates: tuple[float, float] | None = None
 
