@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -31,6 +32,7 @@ class LLMResponse:
     finish_reason: str | None = None
     usage_known: bool = True
     raw: dict | None = None
+    served_model: str | None = None  # the "model" field the provider reported, if any
 
 
 class LLMError(RuntimeError):
@@ -110,6 +112,39 @@ def _post(
     raise LLMError("invalid provider response")
 
 
+def _norm_model(name: str) -> str:
+    return name.strip().lower()
+
+
+def served_model_matches(requested: str, served: str, aliases: list[str] | tuple = ()) -> bool:
+    """True when the provider's reported model is the one we asked for.
+
+    Tolerates case, an extra provider prefix (``deepinfra/...``) and a version or tag suffix
+    (``...-2026-08-31``, ``...:latest``). Anything else, such as ``granite-4.2-8b`` answered by
+    a Qwen model, is a mismatch. ``aliases`` lists other names the provider may report.
+    """
+    req, got = _norm_model(requested), _norm_model(served)
+    if got == req or got in {_norm_model(a) for a in aliases}:
+        return True
+    a, b = req.rsplit("/", 1)[-1], got.rsplit("/", 1)[-1]
+    return b == a or any(b.startswith(a + sep) for sep in ("-", ":", "@", "."))
+
+
+def check_served_model(
+    requested: str, data: dict, mode: str, aliases: list[str] | tuple = ()
+) -> str | None:
+    """Return the reported model; raise LLMError on a mismatch when ``mode`` is "error"."""
+    served = data.get("model") if isinstance(data, dict) else None
+    if not isinstance(served, str) or not served.strip() or mode == "off":
+        return served if isinstance(served, str) else None
+    if not served_model_matches(requested, served, aliases):
+        message = f"provider reports model {served!r}, but {requested!r} was requested"
+        if mode == "error":
+            raise LLMError(message, "model_mismatch")
+        warnings.warn(message, stacklevel=2)
+    return served
+
+
 def _response(data, text, model, started, finish_reason, input_key, output_key):
     if not isinstance(text, str):
         raise LLMError("invalid provider message")
@@ -126,6 +161,7 @@ def _response(data, text, model, started, finish_reason, input_key, output_key):
         finish_reason=finish_reason,
         usage_known=known,
         raw=data,
+        served_model=data.get("model") if isinstance(data.get("model"), str) else None,
     )
 
 
@@ -141,9 +177,13 @@ class OpenAICompatClient:
         json_mode: bool = True,
         parameters: dict | None = None,
         retry_429: int = 0,
+        served_model_check: str = "error",
+        served_model_aliases: list[str] | tuple = (),
     ):
         self.model = model
         self.retry_429 = retry_429
+        self.served_model_check = served_model_check
+        self.served_model_aliases = tuple(served_model_aliases)
         self.base_url = base_url.rstrip("/")
         self.api_key = _api_key(api_key_env)
         self.json_mode = json_mode
@@ -180,6 +220,7 @@ class OpenAICompatClient:
             headers,
             retry_429=self.retry_429,
         )
+        check_served_model(self.model, data, self.served_model_check, self.served_model_aliases)
         try:
             choice = data["choices"][0]
             content = choice["message"]["content"]
@@ -262,6 +303,8 @@ def make_client(cfg) -> LLMClient:  # cfg: capylab.config.LLMConfig
             cfg.json_mode,
             cfg.parameters,
             retry_429=cfg.retry_429,
+            served_model_check=cfg.served_model_check,
+            served_model_aliases=cfg.served_model_aliases,
         )
     if cfg.provider == "anthropic":
         return AnthropicClient(cfg.model, cfg.api_key_env, cfg.timeout_s, cfg.parameters)

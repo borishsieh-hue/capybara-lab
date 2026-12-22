@@ -36,6 +36,15 @@ nothing: it reads the platform's `/models` list and sends no completion.
 * `capylab pilot` also takes the profile's `rates` for the cost estimate.
 * Without `--llm`, configs behave exactly as before.
 
+## Which model actually answered
+
+DeepInfra forwards requests for a retired model to a replacement without failing the request, so a run can succeed on the wrong model. Every reply is therefore checked: the model the provider reports must match `llm.model`. Case, a provider prefix (`deepinfra/...`) and a version suffix (`...-2026-08-31`, `...:latest`) are tolerated.
+
+- `llm.served_model_check: error` (default) stops the run with a message naming both models. `warn` logs a warning; `off` skips the check.
+- `llm.served_model_aliases: [...]` lists other names a provider legitimately reports, if one turns out to differ.
+- Paired runs record the reported model for every call (`served_model` in `tasks.json`, `served_models` in `summary.json`). Loop traces record it in each model-call event.
+- To audit earlier runs: `python scripts/served_models.py runs/<name> ...`. Paired traces keep the raw replies, so this also works for runs made before the check existed.
+
 ## Platform notes
 
 * **Featherless:** use pay-as-you-go credits. The flat $25 Chat plan excludes API traffic,
