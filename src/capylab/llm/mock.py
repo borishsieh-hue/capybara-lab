@@ -394,6 +394,17 @@ class SimulatedLLM:
         t = _find_task(user)
         if t is None:
             return json.dumps({"lessons": []})
+        if "FIRST solution passed" in user:
+            text = (
+                f"Write the {t.skill.replace('_', ' ')} step as a small helper and call it first."
+            )
+            return json.dumps({"lessons": [{"text": text, "skill": t.skill}]})
+        if "exposed no weakness" in user:
+            text = f"Probe {t.skill.replace('_', ' ')} with inputs where all elements are equal."
+            return json.dumps({"lessons": [{"text": text, "skill": t.skill}]})
+        if "was DROPPED" in user:
+            text = "Recompute every example output by running the reference before submitting."
+            return json.dumps({"lessons": [{"text": text, "skill": t.skill}]})
         text = (
             f"Handle {t.skill.replace('_', ' ')} cases explicitly before the main logic and test them first."
             if role == "coder"

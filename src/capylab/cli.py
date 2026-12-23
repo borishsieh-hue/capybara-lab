@@ -44,6 +44,9 @@ def pilot(
     memory_mode: str = typer.Option(
         "relevant", help="Condition C: relevant, or a control: random, decoy, empty"
     ),
+    memory_embedder: str | None = typer.Option(
+        None, help="Condition C: retrieval embedder (hashing or sentence-transformers:<model>)"
+    ),
 ) -> None:
     """Fixed-problem baselines: Coder alone (A), Coder + Tester (B), and B + frozen memory (C)."""
     import subprocess
@@ -79,6 +82,7 @@ def pilot(
                 "run": str(memory_run),
                 "generation": memory_generation,
                 "mode": memory_mode,
+                **({"embedder": memory_embedder} if memory_embedder else {}),
             }
         cfg = PairedConfig.model_validate(data)
         if dry_run:
@@ -125,8 +129,24 @@ def run(
     generations: int | None = typer.Option(None, help="Override loop.generations"),
     tasks: int | None = typer.Option(None, help="Override loop.tasks_per_generation"),
     output_dir: str | None = typer.Option(None, help="Override output_dir"),
+    embedder: str | None = typer.Option(
+        None,
+        help="Override memory.embedder: hashing or sentence-transformers:<model> "
+        "(docs/lesson-sources.md)",
+    ),
+    dedup: float | None = typer.Option(
+        None, min=0.01, max=1.0, help="memory.write_dedup: skip near-duplicate lessons"
+    ),
+    lessons_from: str = typer.Option(
+        "failures",
+        help="failures (default rule) or all: also solved and rejected tasks "
+        "(docs/lesson-sources.md)",
+    ),
 ) -> None:
     """Run (or resume) a co-evolution experiment."""
+    if lessons_from not in ("failures", "all"):
+        raise typer.BadParameter("--lessons-from must be failures or all")
+    widen = True if lessons_from == "all" else None
     from capylab.config import load_config
     from capylab.loop import run_experiment
 
@@ -140,6 +160,10 @@ def run(
                 "llm.model": model,
                 "loop.generations": generations,
                 "loop.tasks_per_generation": tasks,
+                "loop.reflect_on_success": widen,
+                "loop.reflect_on_rejected": widen,
+                "memory.embedder": embedder,
+                "memory.write_dedup": dedup,
             },
         )
     except ValueError as exc:
