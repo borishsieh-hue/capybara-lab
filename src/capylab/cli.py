@@ -125,8 +125,16 @@ def run(
     generations: int | None = typer.Option(None, help="Override loop.generations"),
     tasks: int | None = typer.Option(None, help="Override loop.tasks_per_generation"),
     output_dir: str | None = typer.Option(None, help="Override output_dir"),
+    lessons_from: str = typer.Option(
+        "failures",
+        help="failures (default rule) or all: also solved and rejected tasks "
+        "(docs/lesson-sources.md)",
+    ),
 ) -> None:
     """Run (or resume) a co-evolution experiment."""
+    if lessons_from not in ("failures", "all"):
+        raise typer.BadParameter("--lessons-from must be failures or all")
+    widen = True if lessons_from == "all" else None
     from capylab.config import load_config
     from capylab.loop import run_experiment
 
@@ -140,6 +148,8 @@ def run(
                 "llm.model": model,
                 "loop.generations": generations,
                 "loop.tasks_per_generation": tasks,
+                "loop.reflect_on_success": widen,
+                "loop.reflect_on_rejected": widen,
             },
         )
     except ValueError as exc:

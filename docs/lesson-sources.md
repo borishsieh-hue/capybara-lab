@@ -1,0 +1,76 @@
+# Lesson sources: learning from solved and rejected tasks
+
+**Status:** optional, off by default. With it off, every condition behaves exactly as before.
+
+## Why
+
+A lesson is written only after a failure: the Coder's first solution failed a test, or the
+Tester's tests broke the Coder or contained invalid inputs. On the Tester's own tasks the Coder
+almost never fails, so memory stays nearly empty: an 8-generation run of condition 03 with
+GPT-OSS-20B wrote 2 lessons ([results-2026-12-22.md](results-2026-12-22.md)). Without lessons,
+condition C, collapse and collusion cannot be measured.
+
+Agent-memory work commonly learns from successes as well as failures. ExpeL (AAAI 2024) pools
+successes and failures; Agent Workflow Memory (ICML 2025) and Voyager (NeurIPS 2023) store only
+successes; ReasoningBank (ICLR 2026) distills lessons from both and reports gains over
+success-only memory.
+
+## What the switches do
+
+| Switch | When | Who writes | Prompt asks for |
+| --- | --- | --- | --- |
+| `loop.reflect_on_success` | the Coder's **first** solution passed every valid test, with at least `loop.success_min_tests` (default 3) valid tests | Coder | one reusable technique from its solution (it sees its own code) |
+| | same, and no Tester input was invalid | Tester | one kind of input or task more likely to expose a weakness next time (its tests broke nothing) |
+| `loop.reflect_on_rejected` | the task was dropped because its reference failed its own examples, after any reference retries | Tester | one way to write a task whose reference and examples agree (it sees its reference and the mismatches) |
+
+Unchanged:
+
+* At most one lesson per role per prompt; the default failure lessons are still written.
+* Conditions without memory (`memory.retrieval: none`) still write no lessons.
+* Tasks rejected at the schema stage still write no lesson.
+* The curator decides what enters memory, as before. The `rule` curator accepts a solved lesson
+  only with at least one valid test and a first pass rate of 1.0, and a rejected lesson only
+  with at least one reference error.
+
+The new prompts require a concrete technique ("Deduplicate values before ranking them") and
+reject vague advice ("check edge cases carefully"). Agent Workflow Memory's success-only
+workflows were often too generic to help.
+
+## Labels
+
+With either switch on, every lesson records its source in `evidence["outcome"]`:
+
+| `outcome` | Source |
+| --- | --- |
+| `coder_failed` | Coder's first solution failed (default rule) |
+| `tester_kill` / `tester_invalid` | Tester broke the Coder / wrote invalid inputs (default rule) |
+| `solved` | trusted solved task (`reflect_on_success`) |
+| `rejected` | dropped task (`reflect_on_rejected`) |
+
+Lessons from runs with both switches off carry no `outcome`; they are all failure lessons. The
+`reflect` trace event also lists `sources`, and `scripts/loop_summary.py` breaks lessons down
+by source.
+
+## Known risk: false successes
+
+"Solved" means the Tester's tests passed, and those tests miss bugs: on HumanEval+ they exposed
+only 3 of Qwen3.5-9B's 6 wrong first solutions. A success lesson can therefore come from wrong
+code. A 2026 audit of ReasoningBank on WebArena found that more than half of its
+success-labeled memories came from tasks that had actually failed. `success_min_tests` reduces
+this risk; two-reference agreement would reduce it further. Because every lesson is labeled,
+the analysis can compare success and failure lessons, or drop success lessons, after the run.
+
+## How to run
+
+```bash
+capylab run configs/03_memory_only.yaml --llm gpt-oss-20b --generations 8 --tasks 5 \
+  --seed 42 --lessons-from all --name-prefix lessons-all-
+python scripts/loop_summary.py runs/lessons-all-*
+```
+
+`--lessons-from all` turns on both switches; the default, `failures`, keeps the original rule.
+Always give a new `--name-prefix`: `capylab run` resumes a run directory with the same name. In
+YAML, set `loop.reflect_on_success: true` and `loop.reflect_on_rejected: true`.
+
+In the offline simulator (3 generations of 5 tasks), the same run wrote 12 lessons with the
+default rule and 18 with `--lessons-from all` (6 from solved tasks).

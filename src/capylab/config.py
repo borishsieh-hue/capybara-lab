@@ -196,6 +196,18 @@ class LoopConfig(BaseModel):
     # areas, drawn per proposal (agents/task_demos.py). fixed: the original currency parser,
     # to reproduce runs made before this option.
     task_demo: Literal["rotate", "fixed"] = "rotate"
+    # Where lessons come from. Off (the default), a lesson is written only after a Coder failure
+    # (Coder) or a kill or invalid input (Tester), as in every run before this option. Each
+    # switch adds a source, and lessons then record it in evidence["outcome"] (no label =
+    # a failure lesson from the default rule). See docs/lesson-sources.md.
+    # On a trusted solved task (the first solution passed every valid test, with at least
+    # success_min_tests of them): the Coder notes what made its solution correct, and the Tester,
+    # whose tests broke nothing, notes what might have. (ReasoningBank, ICLR 2026)
+    reflect_on_success: bool = False
+    success_min_tests: int = Field(default=3, ge=1, le=50)
+    # On a task dropped because its reference failed its own examples: the Tester notes how to
+    # write a task whose reference and examples agree.
+    reflect_on_rejected: bool = False
 
     @model_validator(mode="after")
     def _band(self) -> LoopConfig:

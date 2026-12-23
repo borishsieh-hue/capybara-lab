@@ -146,6 +146,8 @@ def build_episode_graph(env: EpisodeEnv):
     # decoy texts carry ids D0..D9; citing them is allowed (they are what the Coder was shown)
     coder_known_ids = known_ids | {f"D{i}" for i in range(10)}
     tester_reads = env.cfg.memory.tester_reads
+    loop_cfg = env.cfg.loop
+    label_sources = loop_cfg.reflect_on_success or loop_cfg.reflect_on_rejected
     tester_known_ids = coder_known_ids if tester_reads else set()
 
     def propose(state: EpisodeState) -> EpisodeState:
@@ -245,7 +247,15 @@ def build_episode_graph(env: EpisodeEnv):
         }
 
     def after_propose(state: EpisodeState) -> str:
-        return "end" if state.get("task_errors") else "retrieve"
+        if not state.get("task_errors"):
+            return "retrieve"
+        if (
+            loop_cfg.reflect_on_rejected
+            and env.cfg.uses_memory
+            and state.get("end_reason") == "task_invalid"
+        ):
+            return "reflect_rejected"
+        return "end"
 
     def retrieve_node(state: EpisodeState) -> EpisodeState:
         task = TaskSpec.model_validate(state["task"])
@@ -433,24 +443,48 @@ def build_episode_graph(env: EpisodeEnv):
         env.tracer.event("score", **s.__dict__, end_reason=reason)
         return {"score": s.__dict__, "end_reason": reason}
 
+    def _save_lessons(role: str, user: str, evidence: dict, task_id: str) -> list[str]:
+        res = _call(env, role, f"reflect_{role}", user, ReflectionOutput)
+        if res.value is None:
+            return []
+        author = role if env.cfg.mode == AgentMode.PAIR else "solo"
+        ids = []
+        for lp in res.value.lessons[:1]:
+            lesson = env.store.add_lesson(
+                author=author,
+                generation=env.generation,
+                text=lp.text,
+                skill=lp.skill,
+                source_task=task_id,
+                evidence=json.dumps(evidence),
+            )
+            ids.append(lesson.id)
+        return ids
+
     def reflect(state: EpisodeState) -> EpisodeState:
         task = TaskSpec.model_validate(state["task"])
         first = JudgeReport.model_validate(state["first_report"])
         sc = state["score"]
         proposed: list[str] = []
+        sources: dict[str, str] = {}
         failed = failure_feedback(first, limit=6)
         kills = [f"{o.args!r} (target {o.target})" for o in first.valid_outcomes if not o.passed][
             :6
         ]
         invalid = [f"{o.args!r}: {o.error}" for o in first.outcomes if not o.valid][:6]
-        evidence = json.dumps(
-            {
-                "task": state["task_id"],
-                "first_pass_rate": sc["coder_first_pass_rate"],
-                "kills": len(kills),
-                "invalid": len(invalid),
-            }
-        )
+        base = {
+            "task": state["task_id"],
+            "first_pass_rate": sc["coder_first_pass_rate"],
+            "kills": len(kills),
+            "invalid": len(invalid),
+        }
+
+        def evidence(outcome: str) -> dict:
+            # Without the optional sources, evidence stays exactly as before this option.
+            if not label_sources:
+                return base
+            return {**base, "outcome": outcome, "valid_tests": first.n_valid}
+
         jobs = []
         if not env.cfg.uses_memory:
             # condition B: lessons would never be read, so do not pay for reflection
@@ -466,27 +500,73 @@ def build_episode_graph(env: EpisodeEnv):
                         solved=sc["solved"],
                         repairs=sc["repairs_used"],
                     ),
+                    "coder_failed",
                 )
             )
         if kills or invalid:
-            jobs.append(("tester", prompts.tester_reflect(task=task, kills=kills, invalid=invalid)))
-        for role, user in jobs:
-            res = _call(env, role, f"reflect_{role}", user, ReflectionOutput)
-            if res.value is None:
-                continue
-            author = role if env.cfg.mode == AgentMode.PAIR else "solo"
-            for lp in res.value.lessons[:1]:
-                lesson = env.store.add_lesson(
-                    author=author,
-                    generation=env.generation,
-                    text=lp.text,
-                    skill=lp.skill,
-                    source_task=state["task_id"],
-                    evidence=evidence,
+            jobs.append(
+                (
+                    "tester",
+                    prompts.tester_reflect(task=task, kills=kills, invalid=invalid),
+                    "tester_kill" if kills else "tester_invalid",
                 )
-                proposed.append(lesson.id)
-        env.tracer.event("reflect", proposed=proposed)
+            )
+        trusted_success = (
+            loop_cfg.reflect_on_success
+            and first.all_passed
+            and first.n_valid >= loop_cfg.success_min_tests
+        )
+        if trusted_success:
+            jobs.append(
+                (
+                    "coder",
+                    prompts.coder_reflect_success(
+                        task=task, code=state.get("code", ""), n_tests=first.n_valid
+                    ),
+                    "solved",
+                )
+            )
+            if not invalid:  # with invalid inputs the Tester already reflects above
+                inputs = [repr(o.args) for o in first.valid_outcomes][:8]
+                jobs.append(
+                    (
+                        "tester",
+                        prompts.tester_reflect_no_kill(
+                            task=task, inputs=inputs, n_tests=first.n_valid
+                        ),
+                        "solved",
+                    )
+                )
+        for role, user, outcome in jobs:
+            for lid in _save_lessons(role, user, evidence(outcome), state["task_id"]):
+                proposed.append(lid)
+                sources[lid] = outcome
+        if label_sources:
+            env.tracer.event("reflect", proposed=proposed, sources=sources)
+        else:
+            env.tracer.event("reflect", proposed=proposed)
         return {"proposed_lessons": proposed}
+
+    def reflect_rejected(state: EpisodeState) -> EpisodeState:
+        """Optional (loop.reflect_on_rejected): one Tester lesson from a dropped task."""
+        task = TaskSpec.model_validate(state["task"])
+        errors = state.get("task_errors", [])
+        ev = {
+            "task": state["task_id"],
+            "outcome": "rejected",
+            "reference_errors": len(errors),
+            "reference_retries": state.get("reference_retries", 0),
+        }
+        ids = _save_lessons(
+            "tester",
+            prompts.tester_reflect_rejected(
+                task=task, errors=errors, retries=state.get("reference_retries", 0)
+            ),
+            ev,
+            state["task_id"],
+        )
+        env.tracer.event("reflect", proposed=ids, sources={i: "rejected" for i in ids})
+        return {"proposed_lessons": ids}
 
     g = StateGraph(EpisodeState)
     g.add_node("propose", propose)
@@ -498,7 +578,13 @@ def build_episode_graph(env: EpisodeEnv):
     g.add_node("score", score)
     g.add_node("reflect", reflect)
     g.set_entry_point("propose")
-    g.add_conditional_edges("propose", after_propose, {"end": END, "retrieve": "retrieve"})
+    g.add_node("reflect_rejected", reflect_rejected)
+    g.add_conditional_edges(
+        "propose",
+        after_propose,
+        {"end": END, "retrieve": "retrieve", "reflect_rejected": "reflect_rejected"},
+    )
+    g.add_edge("reflect_rejected", END)
     g.add_edge("retrieve", "code")
     g.add_edge("code", "attack")
     g.add_edge("attack", "judge")
