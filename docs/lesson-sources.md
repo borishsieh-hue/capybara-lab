@@ -74,3 +74,26 @@ YAML, set `loop.reflect_on_success: true` and `loop.reflect_on_rejected: true`.
 
 In the offline simulator (3 generations of 5 tasks), the same run wrote 12 lessons with the
 default rule and 18 with `--lessons-from all` (6 from solved tasks).
+
+## First real run (23 Dec 2026, GPT-OSS-20B, condition 03, 8 generations x 5 tasks, seed 42)
+
+| | Default rule (22 Dec) | `--lessons-from all` |
+| --- | --- | --- |
+| Valid tasks | 30 of 40 | 30 of 40 |
+| Reference failed its examples | 22% | 25% |
+| Coder solved on first try | 29 of 30 | 27 of 30 |
+| Lessons | 2 | 68 (solved 50, rejected 10, default-rule 8) |
+| Memory at the start of generation 8 | about 2 | 60 |
+
+* Lessons from the new prompts are concrete ("use `bisect_left` to keep a tails array"); default-rule lessons are vaguer ("always validate edge cases").
+* Rejected-task lessons repeat one point ("run the reference on every example first"), which the program already does. Condition 03 has no curator, so the duplicates all entered memory.
+* Only 7 of 40 tasks cited a lesson.
+
+Condition C on 19 HumanEval+ problems with this memory (generation 8), against the `empty` control run the same day:
+
+| | First attempt | Final | Bugs exposed / recovered | False alarms |
+| --- | --- | --- | --- | --- |
+| C, 68 lessons | 15 | 19 | 4 / 4 | 1 |
+| `empty` control | 14 | 18 | 5 / 4 | 0 |
+
+The difference is one problem. Without memory, the first attempt solved 17 on 22 Dec and 14 on 23 Dec, so run-to-run noise is about 3 problems out of 19: these runs cannot show a memory effect. Next: all 164 problems (`configs/paired_humaneval_full.yaml`), several runs, and Qwen3.5-9B, which leaves more headroom.

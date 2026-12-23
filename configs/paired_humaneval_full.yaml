@@ -1,0 +1,10 @@
+# Paired A/B/C run on all 164 HumanEval+ problems (no sampling).
+# Same settings as paired_humaneval20.yaml; use it once a 20-problem pilot looks sound.
+# Differences of 1-2 problems on 19 were within run-to-run noise (docs/lesson-sources.md).
+# Needs the optional dependency: uv pip install -e ".[dev,heldout]"
+source: humaneval+
+seed: 42
+expected_from: tester
+llm: {}
+sandbox:
+  backend: docker
