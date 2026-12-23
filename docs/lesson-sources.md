@@ -119,3 +119,35 @@ Condition C on 19 HumanEval+ problems with this memory (generation 8), against t
 | `empty` control | 14 | 18 | 5 / 4 | 0 |
 
 The difference is one problem. Without memory, the first attempt solved 17 on 22 Dec and 14 on 23 Dec, so run-to-run noise is about 3 problems out of 19: these runs cannot show a memory effect. Next: all 164 problems (`configs/paired_humaneval_full.yaml`), several runs, and Qwen3.5-9B, which leaves more headroom.
+
+## Condition C on all of HumanEval+ (23 Dec 2026, GPT-OSS-20B)
+
+Memory: generation 8 of the run above (68 lessons). Both runs on the same day with the same
+settings (`configs/paired_humaneval_full.yaml`); 156 of 164 problems were evaluable in each.
+
+| | C, 68 lessons | `empty` control |
+| --- | --- | --- |
+| Solved, first attempt | 140 | 136 |
+| Solved, after Tester feedback | 138 | 138 |
+| Wrong first attempt, then fixed | 5 | 7 |
+| Correct first attempt, then broken | 7 | 5 |
+| Bugs the Tester exposed | 8 of 16 | 12 of 20 |
+| False alarms (correct code flagged) | 14 | 15 |
+| Correct expected outputs | 96.1% | 95.6% |
+
+Per-problem comparison (exact McNemar test):
+
+* First attempt: only C solved 8 problems, only `empty` solved 4; p = 0.39.
+* After Tester feedback: 5 and 5; p = 1.00.
+
+Findings:
+
+1. **No measurable memory effect** on GPT-OSS-20B. The first-attempt gain of 4 is not significant.
+2. **Tester feedback does not help this model.** About 4% of expected outputs are wrong, which
+   gives about 10% false alarms; repairs break roughly as many correct solutions as they fix.
+   B − A was −2 with memory and +2 without. Two-reference agreement targets exactly this.
+3. The lower bug exposure with memory (8 of 16 vs 12 of 20) is in the direction of collusion,
+   but far too small to count as evidence.
+
+GPT-OSS-20B solves 87–90% on its first attempt, which leaves little headroom. Next: the same
+loop and evaluation with Qwen3.5-9B (13 of 19 on the 20-problem pilot).
