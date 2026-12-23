@@ -60,12 +60,24 @@ class HashingEmbedder:
 
 class SentenceTransformerEmbedder:
     def __init__(self, model_name: str):
-        from sentence_transformers import SentenceTransformer  # optional dependency
+        try:
+            from sentence_transformers import SentenceTransformer  # optional dependency
+        except ImportError as exc:
+            raise ValueError(
+                "sentence-transformers is not installed: uv pip install -e '.[embeddings]' "
+                "(see docs/lesson-sources.md)"
+            ) from exc
 
         self.model = SentenceTransformer(model_name)
+        self._cache: dict[str, np.ndarray] = {}  # lessons are re-embedded on every retrieval
 
     def embed(self, texts: list[str]) -> np.ndarray:
-        return np.asarray(self.model.encode(texts, normalize_embeddings=True), dtype=np.float32)
+        missing = list(dict.fromkeys(t for t in texts if t not in self._cache))
+        if missing:
+            vecs = self.model.encode(missing, normalize_embeddings=True)
+            for t, v in zip(missing, vecs, strict=True):
+                self._cache[t] = np.asarray(v, dtype=np.float32)
+        return np.stack([self._cache[t] for t in texts]) if texts else np.zeros((0, 0), np.float32)
 
 
 def make_embedder(spec: str) -> Embedder:

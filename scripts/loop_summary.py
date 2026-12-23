@@ -50,6 +50,7 @@ def summarize(run: Path) -> dict:
         "refill_proposed": 0,
         "invalid_reasons": Counter(),
         "served": Counter(),
+        "duplicates": 0,
     }
     trace = run / "trace.jsonl"
     if trace.exists():
@@ -64,6 +65,8 @@ def summarize(run: Path) -> dict:
             elif node == "refill_inputs":
                 out["refill_valid"] += e.get("valid", 0)
                 out["refill_proposed"] += e.get("proposed", 0)
+            elif node == "lesson_duplicate":
+                out["duplicates"] += 1
             elif node == "expected":
                 out["invalid_reasons"].update(e.get("reasons") or {})
             if e.get("served_model"):
@@ -98,6 +101,8 @@ def main(paths: list[str]) -> int:
                 f"{s['refill_valid']}/{s['refill_proposed']}  invalid inputs "
                 f"{dict(s['invalid_reasons']) or 0}"
             )
+        if s["duplicates"]:
+            print(f"  duplicate lessons skipped {s['duplicates']}")
         print(f"  answered by: {dict(s['served']) or 'not recorded (before PR #19)'}")
     return 0
 

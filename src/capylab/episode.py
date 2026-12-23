@@ -41,6 +41,7 @@ from capylab.schemas import (
     CoderSolution,
     JudgeReport,
     Lesson,
+    LessonStatus,
     ReflectionOutput,
     TaskSpec,
 )
@@ -443,6 +444,26 @@ def build_episode_graph(env: EpisodeEnv):
         env.tracer.event("score", **s.__dict__, end_reason=reason)
         return {"score": s.__dict__, "end_reason": reason}
 
+    def _duplicate_of(skill: str, text: str) -> tuple[str, float] | None:
+        """Optional (memory.write_dedup): the closest stored lesson at or above the threshold."""
+        threshold = env.cfg.memory.write_dedup
+        if threshold is None:
+            return None
+        live = [
+            m
+            for m in env.store.lessons()
+            if m.status in (LessonStatus.PENDING, LessonStatus.APPROVED)
+        ]
+        if not live:
+            return None
+        vecs = env.embedder.embed([f"{m.skill} {m.text}" for m in live])
+        q = env.embedder.embed([f"{skill} {text}"])[0]
+        scores = vecs @ q
+        best = max(range(len(live)), key=lambda i: float(scores[i]))
+        if float(scores[best]) >= threshold:
+            return live[best].id, float(scores[best])
+        return None
+
     def _save_lessons(role: str, user: str, evidence: dict, task_id: str) -> list[str]:
         res = _call(env, role, f"reflect_{role}", user, ReflectionOutput)
         if res.value is None:
@@ -450,6 +471,12 @@ def build_episode_graph(env: EpisodeEnv):
         author = role if env.cfg.mode == AgentMode.PAIR else "solo"
         ids = []
         for lp in res.value.lessons[:1]:
+            dup = _duplicate_of(lp.skill, lp.text)
+            if dup is not None:
+                env.tracer.event(
+                    "lesson_duplicate", role=role, of=dup[0], similarity=round(dup[1], 3)
+                )
+                continue
             lesson = env.store.add_lesson(
                 author=author,
                 generation=env.generation,

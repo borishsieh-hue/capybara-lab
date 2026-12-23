@@ -75,6 +75,28 @@ YAML, set `loop.reflect_on_success: true` and `loop.reflect_on_rejected: true`.
 In the offline simulator (3 generations of 5 tasks), the same run wrote 12 lessons with the
 default rule and 18 with `--lessons-from all` (6 from solved tasks).
 
+## Memory hygiene: semantic retrieval and de-duplication (optional)
+
+The first real run (below) showed two problems: rejected-task lessons repeated one point in
+different words, and retrieval matched shared words, not meaning. Both fixes are options; the
+defaults (hashing embedder, no de-duplication) keep earlier runs reproducible.
+
+| Option | CLI | Effect |
+| --- | --- | --- |
+| `memory.embedder: sentence-transformers:all-MiniLM-L6-v2` | `--embedder` (`run`), `--memory-embedder` (`pilot`, condition C) | retrieval by meaning; embeddings are cached per text |
+| `memory.write_dedup: 0.85` | `--dedup 0.85` | a new lesson at or above this cosine similarity to a pending or approved lesson is not stored; traced as `lesson_duplicate` and counted by `scripts/loop_summary.py` |
+
+The rejected-task prompt now says that the program already checks the examples, and asks for
+the specific mistake (for example Python's `%` on negative numbers) instead.
+
+Use the same embedder in the loop and in condition C, and the same options in every condition
+of a comparison. De-duplication works best with the semantic embedder: paraphrases rarely
+reach a high threshold with hashing.
+
+Setup (once): `uv pip install -e ".[embeddings]"`. On a machine without a GPU, install the CPU
+build of PyTorch first (`uv pip install torch --index-url https://download.pytorch.org/whl/cpu`)
+to avoid a multi-gigabyte download. The model (about 90 MB) downloads on first use.
+
 ## First real run (23 Dec 2026, GPT-OSS-20B, condition 03, 8 generations x 5 tasks, seed 42)
 
 | | Default rule (22 Dec) | `--lessons-from all` |

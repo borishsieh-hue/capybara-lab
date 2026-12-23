@@ -399,7 +399,12 @@ Task, with your reference solution:
 Where the reference and the examples disagreed:
 {_untrusted("errors", chr(10).join(errors[:6]) or "(none)")}
 
-Write at most ONE lesson about writing a task whose reference solution and examples agree.
+The program already runs your reference on every example; that check is what rejected this
+task, so do NOT suggest running, checking or verifying the examples. Instead, name the specific
+mistake: which kind of case did the reference or an example get wrong, and why (for example
+"Python's % on negative numbers", "off-by-one at the end of a range", "rounding a float").
+
+Write at most ONE lesson about avoiding that kind of mistake in future tasks.
 {CONCRETE_LESSON_NOTE}"""
 
 

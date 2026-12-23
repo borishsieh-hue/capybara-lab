@@ -265,6 +265,11 @@ class MemoryConfig(BaseModel):
         ge=1,
         description="Revoke every lesson approved up to this generation before the next one starts",
     )
+    # Optional write-time de-duplication (off = every reflected lesson is stored, as before).
+    # A new lesson whose cosine similarity (with `embedder`) to a pending or approved lesson
+    # reaches this threshold is not stored; the skip is traced as `lesson_duplicate`.
+    # Use with a semantic embedder: paraphrases rarely reach a high threshold with hashing.
+    write_dedup: float | None = Field(default=None, gt=0.0, le=1.0)
 
 
 class ExperimentConfig(BaseModel):

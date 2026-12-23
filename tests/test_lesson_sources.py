@@ -178,3 +178,97 @@ def test_cli_rejects_unknown_lesson_source():
         app, ["run", "configs/sim_smoke.yaml", "--lessons-from", "everything"]
     )
     assert result.exit_code != 0
+
+
+# ---------------------------------------------------------------- de-duplication and embedder
+
+
+def test_write_dedup_is_off_by_default():
+    assert sim_config("/tmp").memory.write_dedup is None
+
+
+def _seed_lesson(store, text):
+    store.add_lesson(
+        author="coder",
+        generation=0,
+        text=text,
+        skill="parsing",
+        source_task="g00",
+        evidence="{}",
+    )
+
+
+def test_write_dedup_skips_a_near_duplicate(tmp_path, sandbox, task):
+    script = Script(task.model_dump(), GOOD_CODE, ATTACK, CODER_LESSON, TESTER_LESSON)
+    env, store, tracer = _env(
+        tmp_path, script, sandbox, reflect_on_success=True, success_min_tests=2
+    )
+    env.cfg.memory.write_dedup = 0.95
+    _seed_lesson(store, CODER_LESSON["lessons"][0]["text"])
+    run_episode(env)
+    texts = [t for _, t, _ in _lessons(store)]
+    assert texts.count(CODER_LESSON["lessons"][0]["text"]) == 1  # the copy was skipped
+    assert TESTER_LESSON["lessons"][0]["text"] in texts
+    dups = [e for e in read_trace(tracer.path) if e["node"] == "lesson_duplicate"]
+    assert len(dups) == 1 and dups[0]["role"] == "coder" and dups[0]["similarity"] >= 0.95
+
+
+def test_without_dedup_a_copy_is_stored(tmp_path, sandbox, task):
+    script = Script(task.model_dump(), GOOD_CODE, ATTACK, CODER_LESSON, TESTER_LESSON)
+    env, store, _ = _env(tmp_path, script, sandbox, reflect_on_success=True, success_min_tests=2)
+    _seed_lesson(store, CODER_LESSON["lessons"][0]["text"])
+    run_episode(env)
+    texts = [t for _, t, _ in _lessons(store)]
+    assert texts.count(CODER_LESSON["lessons"][0]["text"]) == 2
+
+
+def test_rejected_prompt_asks_for_the_specific_mistake(task):
+    from capylab.agents.prompts import tester_reflect_rejected
+
+    text = tester_reflect_rejected(task=task, errors=["x"], retries=1)
+    assert "do NOT suggest running, checking or verifying the examples" in text
+    assert "name the specific" in text
+
+
+def test_sentence_transformer_embedder_caches(monkeypatch):
+    import numpy as np
+
+    from capylab.memory.retrieval import SentenceTransformerEmbedder
+
+    calls = []
+
+    class Fake:
+        def encode(self, texts, normalize_embeddings=True):
+            calls.append(list(texts))
+            return np.array([[float(len(t)), 1.0] for t in texts])
+
+    emb = SentenceTransformerEmbedder.__new__(SentenceTransformerEmbedder)
+    emb.model, emb._cache = Fake(), {}
+    first = emb.embed(["a", "bb", "a"])
+    second = emb.embed(["bb", "ccc"])
+    assert calls == [["a", "bb"], ["ccc"]]
+    assert first.shape == (3, 2) and second[0].tolist() == first[1].tolist()
+
+
+def test_missing_sentence_transformers_gives_install_hint(monkeypatch):
+    import builtins
+
+    import pytest
+
+    from capylab.memory.retrieval import make_embedder
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "sentence_transformers":
+            raise ImportError("no")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with pytest.raises(ValueError, match="embeddings"):
+        make_embedder("sentence-transformers:all-MiniLM-L6-v2")
+
+
+def test_cli_rejects_dedup_above_one():
+    result = CliRunner().invoke(app, ["run", "configs/sim_smoke.yaml", "--dedup", "1.5"])
+    assert result.exit_code != 0
