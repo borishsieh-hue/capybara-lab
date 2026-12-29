@@ -148,11 +148,13 @@ class PairedConfig(BaseModel):
     @model_validator(mode="after")
     def _validate_pilot(self) -> PairedConfig:
         if self.source not in {"smoke", "humaneval+", "mbpp+"} and not self.source.startswith(
-            "jsonl:"
+            ("jsonl:", "livecodebench:")
         ):
             raise ValueError("unknown benchmark source")
         if self.limit is not None and self.seed is None:
             raise ValueError("supply a sampling seed with limit")
+        if self.source.startswith("livecodebench:") and self.expected_from != "tester":
+            raise ValueError("livecodebench has no canonical solution: use expected_from: tester")
         if self.rates and min(self.rates) < 0:
             raise ValueError("negative token rate")
         if self.sandbox.backend != "docker" and not (

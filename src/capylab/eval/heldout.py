@@ -5,6 +5,8 @@ Sources:
 * ``humaneval+``       - HumanEval+ via the ``evalplus`` package (pip install capylab[heldout])
 * ``mbpp+``            - MBPP+ via ``evalplus``
 * ``jsonl:<path>``     - any local JSONL file with the fields of ``HeldoutProblem``
+* ``livecodebench:<dir>:<start>:<end>`` - LiveCodeBench problems in a contest-date window
+  (``capylab.eval.livecodebench``; expected outputs come from the dataset's tests)
 
 Each problem carries a canonical solution and a list of inputs; expected
 outputs are always computed by running the canonical solution in the sandbox,
@@ -16,7 +18,7 @@ from __future__ import annotations
 import json
 import random
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -25,9 +27,19 @@ class HeldoutProblem(BaseModel):
     task_id: str
     entry_point: str
     prompt: str  # signature + docstring shown to the agent
-    canonical_solution: str  # a complete function definition
+    canonical_solution: str  # a complete function definition ("" when `expected` is given)
     inputs: list[list[Any]]
     skill: str = "general"
+    # Benchmarks without a canonical solution (LiveCodeBench) give the hidden expected
+    # outputs directly, one per input.
+    expected: list[Any] | None = None
+    # "value": compare returned values; "text": compare printed output (standard-input tasks).
+    output_kind: Literal["value", "text"] = "value"
+    # Worked-example assertions for the Tester's reference check. None = parse the prompt.
+    examples: list[str] | None = None
+    contest_date: str | None = None
+    difficulty: str | None = None
+    interface: str | None = None
 
 
 def _from_evalplus(name: str, max_inputs: int | None) -> list[HeldoutProblem]:
@@ -65,6 +77,10 @@ def load_heldout(
         problems = list(SMOKE_PROBLEMS)
     elif source in ("humaneval+", "mbpp+"):
         problems = _from_evalplus(source, max_inputs)
+    elif source.startswith("livecodebench:"):
+        from capylab.eval.livecodebench import load_livecodebench
+
+        problems, _ = load_livecodebench(source)
     elif source.startswith("jsonl:"):
         path = Path(source.split(":", 1)[1])
         problems = [

@@ -25,3 +25,6 @@ paper/*.fls
 paper/*.synctex.gz
 .env.*
 !.env.example
+
+# Downloaded benchmark files (scripts/fetch_livecodebench.py)
+data/

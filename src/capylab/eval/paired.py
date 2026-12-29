@@ -16,10 +16,11 @@ from capylab.config import PairedConfig
 from capylab.diagnostics import reason_counts
 from capylab.eval.frozen_memory import FrozenMemory
 from capylab.eval.heldout import HeldoutProblem
+from capylab.eval.text_output import TEXT_HELPERS, normalize_text
 from capylab.judge import compare_results, failure_feedback, values_equal
 from capylab.llm.base import LLMClient, LLMError, Message
 from capylab.llm.structured import extract_json
-from capylab.sandbox.base import ExecResult, Sandbox
+from capylab.sandbox.base import CallResult, ExecResult, Sandbox
 from capylab.schemas import AttackTests, CoderSolution, JudgeReport
 from capylab.tracing import Tracer
 from capylab.validation import matches_type
@@ -163,7 +164,25 @@ def public_examples(prompt: str, entry: str) -> list[str]:
 
 def examples_program(reference: str, checks: list[str]) -> str:
     body = "\n".join(textwrap.indent(c, "    ") for c in checks)
-    return f"{reference}\n{_SAME}\n\ndef {EXAMPLES_ENTRY}():\n{body}\n    return True\n"
+    helpers = _SAME + (TEXT_HELPERS if any("_capylab_text_eq" in c for c in checks) else "")
+    return f"{reference}\n{helpers}\n\ndef {EXAMPLES_ENTRY}():\n{body}\n    return True\n"
+
+
+TRACE_VALUE_CHARS = 2000
+
+
+def _compact(result: dict) -> dict:
+    """Large printed outputs (LiveCodeBench) would bloat the trace: keep a prefix of each."""
+    for r in result.get("results", []):
+        text = json.dumps(r.get("value"), default=str)
+        if len(text) > TRACE_VALUE_CHARS:
+            r["value"] = {"__truncated__": text[:TRACE_VALUE_CHARS], "chars": len(text)}
+    return result
+
+
+def given_expected(problem: HeldoutProblem) -> ExecResult:
+    """Hidden expected outputs supplied by the benchmark (no canonical solution to run)."""
+    return ExecResult(results=[CallResult(ok=True, value=v) for v in problem.expected or []])
 
 
 @dataclass
@@ -266,8 +285,14 @@ class Pair:
         if not code:
             return ExecResult(load_error="malformed solution")
         result = self.sandbox.run(code, entry or self.problem.entry_point, inputs)
+        if self.problem.output_kind == "text" and entry is None and result.usable:
+            # standard-input tasks: compare what would be printed, not the raw string
+            result.results = [
+                CallResult(ok=True, value=normalize_text(r.value)) if r.ok else r
+                for r in result.results
+            ]
         self.sandbox_s[stage] = self.sandbox_s.get(stage, 0.0) + result.wall_s
-        self.trace.event("execution", stage=stage, result=asdict(result))
+        self.trace.event("execution", stage=stage, result=_compact(asdict(result)))
         if (result.fatal_error or "").startswith("docker failed") or (
             result.usable and len(result.results) != len(inputs)
         ):
@@ -283,7 +308,8 @@ class Pair:
 
     def examples_pass(self, reference: str) -> tuple[int, bool]:
         """Run the Tester's reference on the public worked examples, if the prompt has any."""
-        checks = public_examples(self.problem.prompt, self.problem.entry_point)
+        p = self.problem
+        checks = p.examples if p.examples is not None else public_examples(p.prompt, p.entry_point)
         if not checks:
             return 0, True
         result = self.execute(
@@ -304,6 +330,8 @@ class Pair:
         nothing computed here reaches a prompt."""
         if not ref.usable or not any(r.ok for r in ref.results):
             return
+        if not self.problem.canonical_solution:
+            return  # no canonical solution (LiveCodeBench): nothing to check against
         oracle = self.execute("oracle_check", self.problem.canonical_solution, inputs)
         if not oracle.usable:
             return
@@ -464,11 +492,14 @@ class Pair:
             )
         self.trace.event("memory_before", snapshot=snapshot)
         try:
-            ref = (
-                self.execute("hidden_reference", p.canonical_solution, p.inputs)
-                if p.inputs
-                else ExecResult()
-            )
+            if p.expected is not None:
+                ref = given_expected(p)
+            else:
+                ref = (
+                    self.execute("hidden_reference", p.canonical_solution, p.inputs)
+                    if p.inputs
+                    else ExecResult()
+                )
             if not p.inputs or not ref.usable or not all(r.ok for r in ref.results):
                 row.update(status="preparation_failure")
             else:
