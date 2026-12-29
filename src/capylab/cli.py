@@ -345,6 +345,9 @@ def stream(
     dedup: float | None = typer.Option(
         None, min=0.01, max=1.0, help="Skip lessons at least this similar to a stored one"
     ),
+    window: str | None = typer.Option(
+        None, help="START:END ISO dates, replacing the window of a livecodebench source"
+    ),
 ) -> None:
     """Build memory by solving problems oldest first (docs/memory-stream.md)."""
     import yaml
@@ -364,6 +367,12 @@ def stream(
             data = apply_profile(data, load_profile(llm), with_rates=True)
         if mock:
             data["llm"] = {"provider": "mock"}
+        if window is not None:
+            source = str(data.get("source", ""))
+            if not source.startswith("livecodebench:"):
+                raise ValueError("--window needs a livecodebench source")
+            directory = source.split(":", 1)[1].rsplit(":", 2)[0]
+            data["source"] = f"livecodebench:{directory}:{window}"
         overrides = {"judge": judge, "embedder": embedder, "write_dedup": dedup}
         data["stream"] = {
             **(data.get("stream") or {}),

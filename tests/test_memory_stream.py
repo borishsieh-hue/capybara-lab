@@ -105,3 +105,25 @@ def test_resume_continues_and_paid_runs_need_permission(tmp_path, sandbox):
     live = cfg.model_copy(update={"llm": cfg.llm.model_copy(update={"provider": "openai"})})
     with pytest.raises(ValueError, match="allow-paid"):
         run_stream(live, tmp_path / "other")
+
+
+def test_cli_window_replaces_the_date_range(tmp_path):
+    from typer.testing import CliRunner
+
+    from capylab.cli import app
+
+    cfg = tmp_path / "s.yaml"
+    cfg.write_text("source: humaneval+\nexpected_from: tester\n")
+    result = CliRunner().invoke(
+        app,
+        [
+            "stream",
+            "--config",
+            str(cfg),
+            "--out",
+            str(tmp_path / "o"),
+            "--window",
+            "2025-01-01:2025-01-31",
+        ],
+    )
+    assert result.exit_code != 0 and "livecodebench source" in result.output
