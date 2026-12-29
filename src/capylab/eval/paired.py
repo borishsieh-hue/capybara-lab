@@ -197,6 +197,10 @@ class Pair:
     role_wall_s: dict[str, float] = field(default_factory=dict)
     memory: FrozenMemory | None = None  # condition C; None is condition B
     _lessons: str | None = None
+    # What the agents could see, kept for memory building (capylab.eval.memory_stream)
+    first_report: JudgeReport | None = None
+    visible_inputs: list[list] = field(default_factory=list)
+    reference_code: str = ""
 
     @contextmanager
     def timed(self, role: str):
@@ -367,6 +371,7 @@ class Pair:
             reference_rejected=False,
         )
         self.trace.event("reference", code=reference)
+        self.reference_code = reference
         refill = self.cfg.refill_invalid_inputs and bool(rejected)
         if not reference or not (inputs or refill):
             return inputs, ExecResult()
@@ -442,6 +447,7 @@ class Pair:
             inputs, ref = self.suite(row)
             valid = sum(r.ok for r in ref.results) if ref.usable else 0
         row.update(valid=valid)
+        self.visible_inputs = inputs
         self.trace.event("suite", generated=row["generated"], inputs=inputs, valid=valid)
         if not valid:
             row["stop"] = (
@@ -452,6 +458,8 @@ class Pair:
             stage = "repair" if row["repairs"] else "initial"
             with self.timed(stage):
                 report = self.judge(stage, row["terminal"], inputs, ref)
+            if self.first_report is None:
+                self.first_report = report
             self.trace.event(
                 "visible",
                 round=row["repairs"],

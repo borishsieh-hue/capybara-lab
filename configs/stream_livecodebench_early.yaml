@@ -1,0 +1,21 @@
+# Build memory on earlier LiveCodeBench problems, oldest first (docs/memory-stream.md).
+# Then test it on the February-April 2025 window with condition C:
+#   capylab pilot --config configs/paired_livecodebench.yaml --memory-run <this run> --memory-generation <last>
+# The window must end before the test window starts. Download test5.jsonl first and check it:
+#   python scripts/fetch_livecodebench.py --out data/lcb --files test5.jsonl
+#   python scripts/fetch_livecodebench.py --out data/lcb --check 2024-10-01:2025-01-31
+source: livecodebench:data/lcb:2024-10-01:2025-01-31
+seed: 42
+expected_from: tester
+llm: {}
+sandbox:
+  backend: docker
+  timeout_s: 6.0
+  memory_mb: 1024
+  max_output_bytes: 50000000
+stream:
+  judge: tester            # the Tester's visible tests decide; hidden results are only recorded
+  k: 4
+  success_min_tests: 3
+  reflect_on_success: true
+  reflect_on_rejected: true

@@ -408,6 +408,71 @@ Write at most ONE lesson about avoiding that kind of mistake in future tasks.
 {CONCRETE_LESSON_NOTE}"""
 
 
+def _problem_view(problem_prompt: str, limit: int) -> str:
+    text = problem_prompt if len(problem_prompt) <= limit else problem_prompt[:limit] + "\n[...]"
+    return _untrusted("problem", text)
+
+
+def stream_reflect(
+    *,
+    role: str,
+    outcome: str,
+    problem_prompt: str,
+    limit: int = 3000,
+    code: str = "",
+    feedback: str = "",
+    inputs: list[str] | None = None,
+    n_tests: int = 0,
+) -> str:
+    """Reflection after one benchmark problem while memory is built (capylab stream).
+
+    Only what the agents saw is used: the problem, their own code and the Tester's visible tests.
+    """
+    who = "Coder" if role == "coder" else "Tester"
+    if outcome == "coder_failed":
+        situation = "Your FIRST solution failed some of the Tester's tests."
+        detail = f"Your solution:\n{_untrusted('code', code)}\n\nFailing tests:\n{_untrusted('tests', feedback)}"
+        ask = "Write at most ONE lesson that would have prevented this kind of failure."
+    elif outcome == "solved":
+        if role == "coder":
+            situation = f"Your FIRST solution passed all {n_tests} of the Tester's tests."
+            detail = f"Your solution:\n{_untrusted('code', code)}"
+            ask = "Write at most ONE reusable technique from this solution for FUTURE, DIFFERENT problems."
+        else:
+            situation = (
+                f"The Coder's first solution passed all {n_tests} of your tests, so your tests "
+                "exposed no weakness."
+            )
+            detail = (
+                f"Your test inputs:\n{_untrusted('inputs', chr(10).join(inputs or []) or '(none)')}"
+            )
+            ask = (
+                "Write at most ONE lesson about inputs more likely to expose a weakness next time."
+            )
+    elif outcome == "tester_kill":
+        situation = "Your tests exposed a bug in the Coder's first solution."
+        detail = f"Tests the Coder failed:\n{_untrusted('tests', feedback)}"
+        ask = "Write at most ONE lesson about designing inputs that expose bugs like this."
+    elif outcome == "rejected":
+        situation = (
+            "Your reference solution did not reproduce the problem's worked examples, so your tests "
+            "could not be used. The program already checks the examples: do NOT suggest checking them."
+        )
+        detail = f"Your reference:\n{_untrusted('code', code)}\n\nWhat went wrong:\n{_untrusted('errors', feedback)}"
+        ask = "Name the specific mistake and write at most ONE lesson about avoiding it."
+    else:
+        raise ValueError(f"unknown outcome {outcome!r}")
+    return f"""Reflect as the {who}. {situation}
+
+Problem:
+{_problem_view(problem_prompt, limit)}
+
+{detail}
+
+{ask}
+{CONCRETE_LESSON_NOTE}"""
+
+
 PAIRED_VERSION = "paired-v2"
 
 

@@ -1,0 +1,107 @@
+"""Memory building over a stream of benchmark problems (capylab stream)."""
+
+import json
+
+import pytest
+
+from capylab.config import PairedConfig, StreamConfig
+from capylab.eval.frozen_memory import load_snapshot
+from capylab.eval.memory_stream import run_stream
+from tests.test_livecodebench import BAD_STDIN, GOOD_STDIN, REF_STDIN, stdin_record
+from tests.test_paired import Script
+
+BASE = PairedConfig(
+    llm={"provider": "mock"}, sandbox={"backend": "subprocess"}, expected_from="tester"
+)
+INPUTS = {"reference": REF_STDIN, "inputs": [["2 2\n"], ["3 4\n"], ["5 5\n"]]}
+L1 = {"lessons": [{"text": "Split the input once and map to int.", "skill": "parsing"}]}
+L2 = {"lessons": [{"text": "Probe inputs with negative numbers.", "skill": "edge_cases"}]}
+L3 = {"lessons": [{"text": "Check the operator matches the statement.", "skill": "reading"}]}
+L4 = {"lessons": [{"text": "Use inputs where a product and a sum differ.", "skill": "tests"}]}
+
+
+def _cfg(tmp_path, **stream):
+    rows = [stdin_record("2025-01-20", "second"), stdin_record("2025-01-10", "first")]
+    (tmp_path / "test5.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    # model_copy skips the Docker-only check for non-smoke sources (tests use subprocess)
+    return BASE.model_copy(
+        update={
+            "source": f"livecodebench:{tmp_path}:2025-01-01:2025-01-31",
+            "stream": StreamConfig(**stream),
+        }
+    )
+
+
+def test_stream_writes_lessons_oldest_first_and_later_problems_read_them(tmp_path, sandbox):
+    cfg = _cfg(tmp_path)
+    script = Script(
+        # problem "first": solved at once -> Coder success lesson, Tester no-kill lesson
+        {"code": GOOD_STDIN}, INPUTS, L1, L2,
+        # problem "second": BAD fails 2 of 3 visible tests, repaired -> failure + kill lessons
+        {"code": BAD_STDIN}, INPUTS, {"code": GOOD_STDIN}, L3, L4,
+    )  # fmt: skip
+    out = tmp_path / "run"
+    summary = run_stream(cfg, out, client=script)
+    rows = json.loads((out / "stream.json").read_text())
+    assert [r["task"] for r in rows] == ["atcoder/first", "atcoder/second"]
+    assert rows[0]["judged"] == "solved" and rows[0]["memory_size"] == 0
+    assert [w["outcome"] for w in rows[0]["lessons"]] == ["solved", "solved"]
+    assert rows[1]["judged"] == "failed" and rows[1]["memory_size"] == 2
+    assert [w["outcome"] for w in rows[1]["lessons"]] == ["coder_failed", "tester_kill"]
+    assert rows[1]["A"] is False and rows[1]["B"] is True
+    # the second problem's Coder saw the first problem's lesson; reflection saw no hidden test
+    second_initial = script.seen[4]
+    assert "Split the input once" in second_initial
+    assert all("10 20" not in m and "-4 4" not in m for m in script.seen)
+    assert "FIRST solution failed" in script.seen[7] and "exposed a bug" in script.seen[8]
+    assert summary["lessons"] == 4 and summary["final_solved"] == 2
+    assert summary["lessons_by_source"] == {
+        "coder:solved": 1, "tester:solved": 1, "coder:coder_failed": 1, "tester:tester_kill": 1,
+    }  # fmt: skip
+    # the run directory works as a condition C memory run
+    assert len(load_snapshot(out, 2)) == 4 and len(load_snapshot(out, 1)) == 2
+
+
+def test_tester_judge_counts_false_successes(tmp_path, sandbox):
+    cfg = _cfg(tmp_path)
+    # right for non-negative input only: passes every visible test, fails the hidden "-4 4"
+    sloppy = (
+        "def solve(stdin):\n    a, b = map(int, stdin.split())\n    return str(abs(a) + abs(b))\n"
+    )
+    script = Script({"code": sloppy}, INPUTS, L1, L2, {"code": sloppy}, INPUTS, L3, L4)
+    summary = run_stream(cfg, tmp_path / "run", client=script)
+    assert summary["judged_solved"] == 2 and summary["judged_solved_but_wrong"] == 2
+
+
+def test_hidden_judge_uses_hidden_results(tmp_path, sandbox):
+    cfg = _cfg(tmp_path, judge="hidden")
+    sloppy = (
+        "def solve(stdin):\n    a, b = map(int, stdin.split())\n    return str(abs(a) + abs(b))\n"
+    )
+    script = Script({"code": sloppy}, INPUTS, L3, L2, {"code": sloppy}, INPUTS, L3, L4)
+    rows_summary = run_stream(cfg, tmp_path / "run", client=script)
+    rows = json.loads((tmp_path / "run" / "stream.json").read_text())
+    assert [r["judged"] for r in rows] == ["failed", "failed"]
+    assert rows_summary["judged_failed"] == 2
+
+
+def test_dedup_skips_a_repeated_lesson(tmp_path, sandbox):
+    cfg = _cfg(tmp_path, write_dedup=0.95)
+    script = Script({"code": GOOD_STDIN}, INPUTS, L1, L2, {"code": GOOD_STDIN}, INPUTS, L1, L2)
+    summary = run_stream(cfg, tmp_path / "run", client=script)
+    assert summary["lessons"] == 2 and summary["duplicates_skipped"] == 2
+
+
+def test_resume_continues_and_paid_runs_need_permission(tmp_path, sandbox):
+    cfg = _cfg(tmp_path)
+    out = tmp_path / "run"
+    first = Script({"code": GOOD_STDIN}, INPUTS, L1, L2, RuntimeError("stop"))
+    with pytest.raises(RuntimeError):
+        run_stream(cfg, out, client=first)
+    assert len(json.loads((out / "stream.json").read_text())) == 1
+    rest = Script({"code": BAD_STDIN}, INPUTS, {"code": GOOD_STDIN}, L3, L4)
+    summary = run_stream(cfg, out, resume=True, client=rest)
+    assert summary["problems"] == 2 and summary["lessons"] == 4
+    live = cfg.model_copy(update={"llm": cfg.llm.model_copy(update={"provider": "openai"})})
+    with pytest.raises(ValueError, match="allow-paid"):
+        run_stream(live, tmp_path / "other")

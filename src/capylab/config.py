@@ -103,6 +103,28 @@ class SandboxConfig(BaseModel):
     max_output_bytes: int = 200_000
 
 
+class StreamConfig(BaseModel):
+    """Build memory by solving benchmark problems in date order (capylab stream).
+
+    Each problem runs the paired protocol with the lessons written so far, then both roles
+    reflect on what they could see. ``judge`` decides whether a problem counts as solved for
+    writing lessons: ``tester`` uses the Tester's visible tests (no ground truth, as in
+    ReasoningBank); ``hidden`` uses the benchmark's hidden tests (an upper bound, not available
+    in real use). Hidden results are always recorded for analysis, never shown to the agents.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    judge: Literal["tester", "hidden"] = "tester"
+    k: int = Field(default=4, ge=1, le=20)
+    tester_reads: bool = True
+    embedder: str = "hashing"
+    success_min_tests: int = Field(default=3, ge=1, le=50)
+    reflect_on_success: bool = True
+    reflect_on_rejected: bool = True
+    write_dedup: float | None = Field(default=None, gt=0.0, le=1.0)
+    problem_chars: int = Field(default=3000, ge=500, le=20000)  # statement shown when reflecting
+
+
 class PairedMemory(BaseModel):
     """Condition C: lessons frozen from one generation of a generation-loop run (read only)."""
 
@@ -142,6 +164,8 @@ class PairedConfig(BaseModel):
     input_shape_hint: bool = True
     # Condition C: add a frozen memory snapshot (None = condition B, no memory block at all).
     memory: PairedMemory | None = None
+    # Memory building (capylab stream). Ignored by capylab pilot.
+    stream: StreamConfig | None = None
     # Input and output USD per million tokens, supplied together or left unknown.
     rates: tuple[float, float] | None = None
 

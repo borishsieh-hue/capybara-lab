@@ -330,6 +330,55 @@ def gate(
     raise typer.Exit(0 if result.go else 1)
 
 
+@app.command()
+def stream(
+    config: Path = typer.Option(..., exists=True, dir_okay=False, help="Paired YAML with a window"),
+    out: Path = typer.Option(..., help="Run directory (becomes a memory run for condition C)"),
+    llm: str | None = typer.Option(None, help="Model profile from configs/models"),
+    allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+    resume: bool = typer.Option(False, help="Continue an interrupted run"),
+    mock: bool = typer.Option(False, help="Force the built-in offline simulator"),
+    judge: str | None = typer.Option(None, help="tester (default) or hidden (upper bound)"),
+    embedder: str | None = typer.Option(
+        None, help="hashing or sentence-transformers:<model> (retrieval and de-duplication)"
+    ),
+    dedup: float | None = typer.Option(
+        None, min=0.01, max=1.0, help="Skip lessons at least this similar to a stored one"
+    ),
+) -> None:
+    """Build memory by solving problems oldest first (docs/memory-stream.md)."""
+    import yaml
+    from pydantic import ValidationError
+
+    from capylab.config import PairedConfig
+    from capylab.eval.memory_stream import run_stream
+    from capylab.llm.base import LLMError
+
+    try:
+        data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+        if not isinstance(data, dict):
+            raise ValueError("Expected a YAML mapping")
+        if llm is not None:
+            from capylab.models import apply_profile, load_profile
+
+            data = apply_profile(data, load_profile(llm), with_rates=True)
+        if mock:
+            data["llm"] = {"provider": "mock"}
+        overrides = {"judge": judge, "embedder": embedder, "write_dedup": dedup}
+        data["stream"] = {
+            **(data.get("stream") or {}),
+            **{k: v for k, v in overrides.items() if v is not None},
+        }
+        cfg = PairedConfig.model_validate(data)
+        summary = run_stream(cfg, out, allow_paid=allow_paid, resume=resume)
+    except (yaml.YAMLError, ValidationError, ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    except LLMError as exc:
+        typer.echo(f"Stopped: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(json.dumps(summary, sort_keys=True))
+
+
 @app.command("pilot-check")
 def pilot_check(
     full_run: Path = typer.Argument(..., exists=True, file_okay=False, help="Full-system run"),
