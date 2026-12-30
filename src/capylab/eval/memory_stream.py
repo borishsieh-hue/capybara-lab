@@ -272,6 +272,7 @@ class StreamBuilder:
                 reference_rejected=bool(row.get("reference_rejected")),
                 judged=judged,
                 judged_by=self._judge_source,
+                code=row.get("initial") or "",
                 lessons=written,
             )
         else:

@@ -62,6 +62,10 @@ def pilot(
     samples: int | None = typer.Option(
         None, min=1, max=20, help="Independent attempts per problem (seed + i)"
     ),
+    memory_kind: str | None = typer.Option(
+        None, help="Condition C: lessons (default) or examples (from capylab build-examples)"
+    ),
+    memory_k: int | None = typer.Option(None, min=1, max=12, help="Condition C: items shown"),
     seed: int | None = typer.Option(
         None, help="Sampling seed (overrides the YAML; the problem subset stays the YAML's)"
     ),
@@ -108,6 +112,8 @@ def pilot(
                         ("candidates", memory_candidates),
                         ("pools", memory_pools),
                         ("query", memory_query),
+                        ("kind", memory_kind),
+                        ("k", memory_k),
                     )
                     if value is not None
                 },
@@ -657,6 +663,47 @@ def translate_lessons(
         max_tokens=llm_cfg.max_tokens,
     )
     typer.echo(json.dumps(summary))
+
+
+@app.command("build-examples")
+def build_examples_cmd(
+    memory_run: Path = typer.Option(..., file_okay=False, help="A capylab stream run"),
+    out: Path = typer.Option(..., help="New directory for examples.json"),
+    llm: str | None = typer.Option(None, help="Model profile that writes the summaries"),
+    allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+    no_summaries: bool = typer.Option(False, help="Skip the summaries (retrieve by statement)"),
+) -> None:
+    """Worked-example memory: the solved problems of a stream run, with the Coder's code."""
+    from pydantic import ValidationError
+
+    from capylab.config import LLMConfig
+    from capylab.eval.examples import build_examples, save_examples
+    from capylab.llm.base import make_client
+
+    try:
+        data: dict = {}
+        if llm is not None:
+            from capylab.models import apply_profile, load_profile
+
+            data = apply_profile({}, load_profile(llm), with_rates=True)
+        llm_cfg = LLMConfig.model_validate(data.get("llm") or {})
+        if not no_summaries and llm_cfg.provider != "mock" and not allow_paid:
+            raise ValueError("Live inference requires --allow-paid (or use --no-summaries)")
+        if out.exists():
+            raise ValueError(f"{out} exists: choose another --out")
+        if not (memory_run / "stream.json").is_file():
+            raise ValueError(f"{memory_run} is not a capylab stream run")
+    except (ValidationError, ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    examples = build_examples(
+        memory_run,
+        client=None if no_summaries else make_client(llm_cfg),
+        temperature=llm_cfg.temperature,
+        max_tokens=llm_cfg.max_tokens,
+    )
+    save_examples(out, examples, dict(source=str(memory_run), summaries=not no_summaries))
+    wrong = sum(1 for e in examples if e.hidden_pass is False)
+    typer.echo(json.dumps(dict(examples=len(examples), hidden_wrong=wrong)))
 
 
 @app.command("retrieval-eval")

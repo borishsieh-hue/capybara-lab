@@ -74,3 +74,18 @@ precision, not by hit or recall.
 
 Labels come from one LLM and are not checked by people; use them to compare methods on the same
 labels, not as absolute truth.
+
+## Worked-example memory (`memory.kind: examples`)
+
+Instead of one-line lessons, keep the solved problems of a stream run with the Coder's code and
+show the Coder the k most similar ones (by the summary query); the Tester sees none.
+
+```bash
+capylab build-examples --memory-run runs/stream-jan2-tester --out runs/examples-jan2-tester \
+  --llm gpt-oss-20b --allow-paid
+capylab pilot --config configs/paired_livecodebench40.yaml --llm gpt-oss-20b \
+  --memory-run runs/examples-jan2-tester --memory-generation 0 --memory-kind examples \
+  --memory-k 2 --memory-query summary --samples 3 --out runs/t40v2-examples --allow-paid
+```
+
+`build-examples` prints how many stored solutions fail the hidden tests (analysis only).

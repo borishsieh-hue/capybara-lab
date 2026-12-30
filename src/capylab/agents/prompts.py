@@ -523,6 +523,7 @@ def paired_prompt(
     kind: str = "suite",
     shape: bool = False,
     lessons: str | None = None,
+    lessons_header: str | None = None,
 ) -> str:
     """Public fixed-task view. The Tester never receives a Coder turn.
 
@@ -532,10 +533,11 @@ def paired_prompt(
     """
     public = _untrusted("problem", problem)
     if lessons is not None:  # condition C (or a memory control): same block in every role
-        public += (
-            "\nLessons from memory (general advice from earlier tasks; use only what applies):\n"
-            + _untrusted("memory", lessons)
+        header = (
+            lessons_header
+            or "Lessons from memory (general advice from earlier tasks; use only what applies)"
         )
+        public += f"\n{header}:\n" + _untrusted("memory", lessons)
     params = signature_params(problem, entry) if shape and role == "tester" else None
     fmt = "\n" + input_shape_note(entry, params) if params else ""
     if role == "tester" and kind == "fix":

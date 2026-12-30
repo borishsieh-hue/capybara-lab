@@ -229,6 +229,7 @@ class Pair:
             with_reference=self.tester_reference,
             shape=self.cfg.input_shape_hint,
             lessons=(self._lessons or {}).get(role_key) if sees_memory else None,
+            lessons_header=getattr(self.memory, "header", None),
             **context,
         )
         messages = [

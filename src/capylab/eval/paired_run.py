@@ -125,7 +125,14 @@ def run_paired(
             for i in range(cfg.samples)
             for p in tasks
         ]
-    memory = FrozenMemory.from_config(cfg.memory, cfg.seed) if cfg.memory else None
+    memory = None
+    if cfg.memory is not None:
+        if cfg.memory.kind == "examples":
+            from capylab.eval.examples import ExampleMemory
+
+            memory = ExampleMemory.from_config(cfg.memory, cfg.seed)
+        else:
+            memory = FrozenMemory.from_config(cfg.memory, cfg.seed)
     manifest = _manifest(cfg, tasks, memory)
     key_env = cfg.llm.api_key_env
     if sanitize(manifest, key_env) != manifest:

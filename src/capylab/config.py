@@ -155,6 +155,9 @@ class PairedMemory(BaseModel):
     # from its own lessons only (Coder reads Coder lessons, Tester reads Tester lessons)
     pools: Literal["shared", "by_role"] = "shared"
     query: Literal["statement", "summary"] = "statement"  # summary: one extra call per problem
+    # lessons: one-line lessons from run.db; examples: solved earlier problems with their code
+    # (examples.json from capylab build-examples), shown to the Coder only
+    kind: Literal["lessons", "examples"] = "lessons"
 
 
 class PairedConfig(BaseModel):
