@@ -80,6 +80,9 @@ def pilot(
     perf_probe: bool = typer.Option(
         False, help="Tester: one maximum-size input; passing solutions must finish on it"
     ),
+    resample: bool = typer.Option(
+        False, help="On a failed suite, ask for a fresh solution instead of a repair (same budget)"
+    ),
 ) -> None:
     """Fixed-problem baselines: Coder alone (A), Coder + Tester (B), and B + frozen memory (C)."""
     import subprocess
@@ -138,6 +141,10 @@ def pilot(
             if not isinstance(data, dict):
                 raise ValueError("Expected a YAML mapping")
             data["sample_seed"] = seed
+        if resample:
+            if not isinstance(data, dict):
+                raise ValueError("Expected a YAML mapping")
+            data["strategy"] = "resample"
         if stress or perf_probe or stress_inputs is not None:
             if not isinstance(data, dict):
                 raise ValueError("Expected a YAML mapping")

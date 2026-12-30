@@ -206,6 +206,7 @@ class Pair:
     _lessons: dict[str, str] | None = None  # rendered lessons per role
     unicode_repairs: int = 0  # executions whose look-alike punctuation was repaired
     probe_args: list | None = None  # perf_probe: the maximum-size input, if the Tester gave one
+    seed_offset: int = 0  # strategy: resample — each fresh solution gets its own sampling seed
     # What the agents could see, kept for memory building (capylab.eval.memory_stream)
     first_report: JudgeReport | None = None
     visible_inputs: list[list] = field(default_factory=list)
@@ -266,7 +267,10 @@ class Pair:
     def call(self, role: str, messages: list[Message]) -> dict:
         """Send one request, trace and meter it; the parsed JSON object, or {}."""
         llm = self.cfg.llm
-        options = dict(temperature=llm.temperature, max_tokens=llm.max_tokens, seed=self.cfg.seed)
+        seed = self.cfg.seed
+        if seed is not None and self.seed_offset:
+            seed += self.seed_offset
+        options = dict(temperature=llm.temperature, max_tokens=llm.max_tokens, seed=seed)
         call = dict(
             role=role,
             call_id=len(self.calls),
@@ -574,6 +578,9 @@ class Pair:
                 "reference_failed_examples" if row.get("reference_rejected") else "no_usable_tests"
             )
             return
+        if self.cfg.strategy == "resample":
+            self.resample(row, inputs, ref)
+            return
         while True:
             stage = "repair" if row["repairs"] else "initial"
             with self.timed(stage):
@@ -603,6 +610,42 @@ class Pair:
                     feedback=(feedback or failure_feedback(report))[:3000],
                 )
                 row.update(terminal=_solution(reply), repairs=row["repairs"] + 1)
+
+    def resample(self, row: dict, inputs: list[list], ref) -> None:
+        """strategy: resample. Fresh solutions instead of repairs; keep the first that passes."""
+        best, best_passed = row["initial"], -1
+        tried = 0
+        while True:
+            code = row["initial"] if tried == 0 else None
+            if code is None:
+                self.seed_offset = 1000 * tried
+                with self.timed("repair"):
+                    code = _solution(self.ask("initial"))
+                self.seed_offset = 0
+            stage = "repair" if tried else "initial"
+            with self.timed(stage):
+                report = self.judge(stage, code, inputs, ref)
+            if self.first_report is None:
+                self.first_report = report
+            self.trace.event(
+                "visible", round=tried, code=code, outcomes=report.model_dump()["outcomes"]
+            )
+            passed = sum(o.passed for o in report.valid_outcomes)
+            ok = report.all_passed and (
+                not self.cfg.perf_probe or self.probe_failure(code, row) is None
+            )
+            if ok:
+                row.update(terminal=code, repairs=tried, resample_pick=tried)
+                row["stop"] = "visible_success"
+                return
+            row["detected"] = True
+            if passed > best_passed:
+                best, best_passed, row["resample_pick"] = code, passed, tried
+            if tried >= self.cfg.max_repairs:
+                row.update(terminal=best, repairs=tried)
+                row["stop"] = "repair_limit"
+                return
+            tried += 1
 
     def run(self) -> dict:
         p = self.problem

@@ -185,6 +185,11 @@ class PairedConfig(BaseModel):
     stress: bool = False
     stress_inputs: int = Field(40, ge=1, le=200)
     perf_probe: bool = False
+    # What to do when the Tester's suite fails a solution. repair: ask the Coder to fix it (up
+    # to max_repairs times). resample: ask for a fresh, independent solution instead (same budget,
+    # 1 + max_repairs Coder calls) and keep the first one that passes the suite; if none passes,
+    # keep the one that passes the most tests.
+    strategy: Literal["repair", "resample"] = "repair"
     # seed for the model's sampling when it should differ from `seed` (which also picks the
     # problem subset): lets several runs on the same problems run in parallel
     sample_seed: int | None = None

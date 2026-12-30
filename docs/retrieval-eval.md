@@ -99,3 +99,12 @@ hand-picked ones: differential testing, as in ALGO. `--perf-probe` also asks for
 maximum sizes; a solution that passes the tests must finish on it within the time limit, or the
 Coder gets a "too slow" repair turn (no expected output is needed). Rows record
 `stress_generated`, `stress_kept`, `probe`, `probe_failures`.
+
+## Fresh solutions instead of repairs (`--resample`)
+
+With `--resample`, a solution that fails the Tester's suite is not repaired: the Coder is asked
+for a fresh solution with the original prompt and its own sampling seed (seed + 1000·i). The
+budget is the same as repair (1 + `max_repairs` Coder calls). The first solution that passes the
+suite (and the speed probe, with `--perf-probe`) is kept; if none passes, the one that passes the
+most tests. Rows record `resample_pick` (which attempt was kept); `repairs` counts the extra
+solutions. Repair stays the default and is unchanged.
