@@ -413,6 +413,39 @@ def _problem_view(problem_prompt: str, limit: int) -> str:
     return _untrusted("problem", text)
 
 
+STREAM_LESSON_NOTE = """Write the lesson in this exact form:
+"When <a feature you can recognise from a problem statement>, <a specific action>, because <why>."
+{role_rule}
+Rules:
+- The feature must be visible in a NEW problem's statement (its constraints, input shape or what
+  it asks for), for example "When N is up to 2e5 and the answer depends on pairs of indices" or
+  "When the output must be printed modulo 998244353".
+- The action must be specific: a named algorithm, data structure, formula, or a precise check.
+- Do NOT write advice a competent programmer already follows, such as: avoid exponential
+  algorithms for large inputs, read or split the input, test edge cases, test the maximum size,
+  test all-equal arrays, check the constraints, use efficient algorithms.
+- Do NOT mention this problem's story, names, objects (stones, snakes, ...) or specific numbers
+  from its examples.
+- If there is nothing specific to learn, return an empty list. An empty list is better than a
+  generic lesson.
+JSON shape: {{"lessons": [{{"text": "When ..., ..., because ...", "skill": "snake_case_skill"}}]}}"""
+
+CODER_LESSON_RULE = (
+    "The lesson is for a programmer writing a solution: it names how to solve or implement "
+    "something, or a mistake in the solution to avoid."
+)
+TESTER_LESSON_RULE = (
+    "The lesson is for a tester: it names a kind of input that breaks a specific wrong approach "
+    "(say which approach), for problems with that feature."
+)
+
+
+def stream_lesson_ok(text: str) -> bool:
+    """Lessons from capylab stream must follow the "When ..., ..., because ..." form."""
+    t = text.strip().lower()
+    return t.startswith(("when ", "if ")) and "because" in t and len(t) >= 40
+
+
 def stream_reflect(
     *,
     role: str,
@@ -437,7 +470,10 @@ def stream_reflect(
         if role == "coder":
             situation = f"Your FIRST solution passed all {n_tests} of the Tester's tests."
             detail = f"Your solution:\n{_untrusted('code', code)}"
-            ask = "Write at most ONE reusable technique from this solution for FUTURE, DIFFERENT problems."
+            ask = (
+                "Write at most ONE reusable technique from this solution for FUTURE, DIFFERENT "
+                "problems, only if it is more specific than what any competent programmer knows."
+            )
         else:
             situation = (
                 f"The Coder's first solution passed all {n_tests} of your tests, so your tests "
@@ -470,7 +506,7 @@ Problem:
 {detail}
 
 {ask}
-{CONCRETE_LESSON_NOTE}"""
+{STREAM_LESSON_NOTE.format(role_rule=CODER_LESSON_RULE if role == "coder" else TESTER_LESSON_RULE)}"""
 
 
 PAIRED_VERSION = "paired-v2"

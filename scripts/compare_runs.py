@@ -21,6 +21,58 @@ def rows(run: Path) -> dict[str, dict]:
     return {r["task"]: r for r in data if r.get("status") == "complete"}
 
 
+def rates(run: Path) -> dict[str, tuple[float, float, int]]:
+    """Per problem: share of attempts solved at first, after repairs, and attempt count."""
+    groups: dict[str, list[dict]] = {}
+    for task, r in rows(run).items():
+        groups.setdefault(task.split("#")[0], []).append(r)
+    return {
+        t: (
+            sum(bool(r.get("A")) for r in rs) / len(rs),
+            sum(bool(r.get("B")) for r in rs) / len(rs),
+            len(rs),
+        )
+        for t, rs in groups.items()
+    }
+
+
+def sign_test(wins: int, losses: int) -> float:
+    """Two-sided exact sign test over problems that differ (ties dropped)."""
+    from math import comb
+
+    n = wins + losses
+    if n == 0:
+        return 1.0
+    k = min(wins, losses)
+    p = sum(comb(n, i) for i in range(k + 1)) / 2**n
+    return min(1.0, 2 * p)
+
+
+def sampled_report(runs: list[Path]) -> None:
+    """Runs with several attempts per problem: success rates and per-problem comparison."""
+    tables = {r.name: rates(r) for r in runs}
+    names = list(tables)
+    ref = names[0]
+    common = sorted(set.intersection(*(set(t) for t in tables.values())))
+    print(f"{len(common)} problems in all runs; reference: {ref}\n")
+    print("Mean success rate per problem (first solution / after repairs; attempts per problem):")
+    for n in names:
+        t = tables[n]
+        a = sum(t[x][0] for x in common) / len(common)
+        b = sum(t[x][1] for x in common) / len(common)
+        k = sorted({t[x][2] for x in common})
+        print(f"  {n:30} {a:6.1%} / {b:6.1%}   attempts {k}")
+    for idx, label in ((0, "first solution"), (1, "after repairs")):
+        print(f"\nVersus {ref}, {label}: problems with a higher / lower rate, sign test p")
+        for n in names[1:]:
+            up = sum(1 for x in common if tables[n][x][idx] > tables[ref][x][idx])
+            down = sum(1 for x in common if tables[n][x][idx] < tables[ref][x][idx])
+            diff = sum(tables[n][x][idx] - tables[ref][x][idx] for x in common) / len(common)
+            print(
+                f"  {n:30} {up:3} / {down:3}   mean change {diff:+.1%}   p={sign_test(up, down):.2f}"
+            )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="+", type=Path)
@@ -28,6 +80,9 @@ def main() -> None:
     ap.add_argument("--source", type=Path, help="Paired YAML, to print difficulty")
     args = ap.parse_args()
 
+    if any(any("#" in t for t in rows(r)) for r in args.runs):
+        sampled_report(args.runs)
+        return
     tables = {r.name: rows(r) for r in args.runs}
     names = list(tables)
     ref = names[0]

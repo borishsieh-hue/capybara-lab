@@ -118,6 +118,13 @@ def run_paired(
     tasks = load_heldout(cfg.source, limit=cfg.limit, seed=cfg.seed, max_inputs=cfg.max_inputs)
     if not tasks or len({p.task_id for p in tasks}) != len(tasks):
         raise ValueError("A nonempty benchmark with unique task IDs is required")
+    n_problems = len(tasks)
+    if cfg.samples > 1:  # all problems once, then again: partial runs stay balanced
+        tasks = [
+            p.model_copy(update={"task_id": f"{p.task_id}#{i}"})
+            for i in range(cfg.samples)
+            for p in tasks
+        ]
     memory = FrozenMemory.from_config(cfg.memory, cfg.seed) if cfg.memory else None
     manifest = _manifest(cfg, tasks, memory)
     key_env = cfg.llm.api_key_env
@@ -159,10 +166,15 @@ def run_paired(
             rows[-1]["trace_bytes"] = size
             _save(checkpoint, rows)
         summary = _export(out, rows, len(tasks))
-        for p in tasks[len(rows) :]:
+        for index, p in enumerate(tasks[len(rows) :], start=len(rows)):
             active = dict(task=p.task_id, status="pending", calls=[], wall_s=0, sandbox_s={})
             _save(checkpoint, [*rows, active])
-            row = Pair(cfg, client, sandbox, trace, p, memory=memory).run()
+            sample = index // n_problems
+            run_cfg = cfg
+            if sample:  # a different sampling seed for each attempt
+                run_cfg = cfg.model_copy(update={"seed": (cfg.seed or 0) + sample})
+            row = Pair(run_cfg, client, sandbox, trace, p, memory=memory).run()
+            row["sample"] = sample
             row["trace_bytes"] = path.stat().st_size
             rows.append(sanitize(row, key_env))
             _save(checkpoint, rows)

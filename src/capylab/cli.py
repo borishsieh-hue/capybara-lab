@@ -59,6 +59,9 @@ def pilot(
     memory_query: str | None = typer.Option(
         None, help="Condition C: retrieve with the statement (default) or a model summary"
     ),
+    samples: int | None = typer.Option(
+        None, min=1, max=20, help="Independent attempts per problem (seed + i)"
+    ),
 ) -> None:
     """Fixed-problem baselines: Coder alone (A), Coder + Tester (B), and B + frozen memory (C)."""
     import subprocess
@@ -106,6 +109,10 @@ def pilot(
                     if value is not None
                 },
             }
+        if samples is not None:
+            if not isinstance(data, dict):
+                raise ValueError("Expected a YAML mapping")
+            data["samples"] = samples
         cfg = PairedConfig.model_validate(data)
         if dry_run:
             typer.echo(

@@ -390,3 +390,25 @@ def test_transport_failure_stops_and_preserves_usage(tmp_path, monkeypatch):
     assert "transport" in (out / "trace.jsonl").read_text()
     resumed = paired_run.run_paired(MOCK, out, resume=True)
     assert resumed["actual_calls"] == 4 and resumed["evaluable"] == 1
+
+
+def test_samples_repeat_each_problem_with_a_new_seed(tmp_path, sandbox, monkeypatch):
+    seeds = []
+
+    class Seeded(Script):
+        def complete(self, messages, **options):
+            seeds.append(options.get("seed"))
+            return super().complete(messages, **options)
+
+    script = Seeded({"code": GOOD}, {"inputs": []}, {"code": GOOD}, {"inputs": []})
+    monkeypatch.setattr(paired_run, "load_heldout", lambda *a, **k: [PROBLEM])
+    monkeypatch.setattr(paired_run, "make_client", lambda cfg: script)
+    cfg = MOCK.model_copy(update={"samples": 2, "seed": 7})
+    out = tmp_path / "run"
+    summary = paired_run.run_paired(cfg, out)
+    rows = json.loads((out / "tasks.json").read_text())
+    assert [(r["task"], r["sample"]) for r in rows] == [
+        (f"{PROBLEM.task_id}#0", 0),
+        (f"{PROBLEM.task_id}#1", 1),
+    ]
+    assert seeds == [7, 7, 8, 8] and summary["planned"] == 2

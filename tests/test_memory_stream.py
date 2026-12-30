@@ -14,10 +14,42 @@ BASE = PairedConfig(
     llm={"provider": "mock"}, sandbox={"backend": "subprocess"}, expected_from="tester"
 )
 INPUTS = {"reference": REF_STDIN, "inputs": [["2 2\n"], ["3 4\n"], ["5 5\n"]]}
-L1 = {"lessons": [{"text": "Split the input once and map to int.", "skill": "parsing"}]}
-L2 = {"lessons": [{"text": "Probe inputs with negative numbers.", "skill": "edge_cases"}]}
-L3 = {"lessons": [{"text": "Check the operator matches the statement.", "skill": "reading"}]}
-L4 = {"lessons": [{"text": "Use inputs where a product and a sum differ.", "skill": "tests"}]}
+L1 = {
+    "lessons": [
+        {
+            "text": "When integers share one line, Split the input once and map to int, "
+            "because tokens may be separated by any whitespace.",
+            "skill": "parsing",
+        }
+    ]
+}
+L2 = {
+    "lessons": [
+        {
+            "text": "When values may be negative, probe inputs with negative numbers, "
+            "because sign handling breaks absolute-value shortcuts.",
+            "skill": "edge_cases",
+        }
+    ]
+}
+L3 = {
+    "lessons": [
+        {
+            "text": "When the statement asks for a sum, check the operator in the formula, "
+            "because a product passes inputs like 2 2.",
+            "skill": "reading",
+        }
+    ]
+}
+L4 = {
+    "lessons": [
+        {
+            "text": "When a sum is asked, use inputs where a product and a sum differ, "
+            "because 2 2 gives 4 either way.",
+            "skill": "tests",
+        }
+    ]
+}
 
 
 def _cfg(tmp_path, **stream):
@@ -167,3 +199,11 @@ def test_examples_gate_overrules_a_tester_success(tmp_path, sandbox):
     assert rows[0]["visible_first_pass"] is True
     assert rows[0]["judged"] == "failed" and rows[0]["judged_by"] == "tester+examples"
     assert rows[1]["judged"] == "solved" and rows[1]["judged_by"] == "tester+examples"
+
+
+def test_lessons_not_in_the_required_form_are_rejected(tmp_path, sandbox):
+    vague = {"lessons": [{"text": "Check edge cases carefully.", "skill": "general"}]}
+    script = Script({"code": GOOD_STDIN}, INPUTS, vague, L2, {"code": GOOD_STDIN}, INPUTS, L1, L2)
+    summary = run_stream(_cfg(tmp_path), tmp_path / "run", client=script)
+    assert summary["lessons"] == 3 and summary["lessons_rejected_form"] == 1
+    assert "When <a feature" in script.seen[2] and "competent programmer" in script.seen[2]

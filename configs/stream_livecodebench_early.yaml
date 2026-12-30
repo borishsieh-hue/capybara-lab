@@ -16,6 +16,10 @@ sandbox:
 stream:
   judge: tester            # the Tester's visible tests decide; hidden results are only recorded
   k: 4
+  pools: by_role       # the Coder reads Coder lessons, the Tester reads Tester lessons
+  query: summary       # retrieve with a model-written summary of the problem
+  rerank: llm          # the model picks up to k of the top candidates
+  candidates: 15
   success_min_tests: 3
   examples_fallback: true  # no Tester verdict: judge the Coder by the statement's examples
   examples_gate: true      # a Tester "solved" must also pass the statement's examples

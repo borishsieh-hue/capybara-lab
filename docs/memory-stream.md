@@ -34,6 +34,11 @@ ICLR 2026), with our two roles sharing it.
 Hidden results (A = first attempt, B = after repairs) are recorded in `stream.json` for
 analysis only; they never reach a prompt.
 
+Lessons must follow the form "When <feature recognisable from a statement>, <specific action>,
+because <why>"; advice any competent programmer follows (avoid exponential algorithms, split the
+input, test edge cases or the maximum size) and story-specific names are refused in the prompt,
+and lessons not in this form are dropped (`lessons_rejected_form` in `summary.json`).
+
 ## Two ways to use it
 
 | | Command | Result |

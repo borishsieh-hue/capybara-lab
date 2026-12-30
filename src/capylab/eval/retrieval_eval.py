@@ -47,8 +47,11 @@ def label_prompt(problem: HeldoutProblem, lessons: list[Lesson], limit: int = 30
         "bugs in solutions to it. Below are lessons from earlier problems.\n\n"
         "Mark a lesson relevant only if following it would concretely help with THIS problem: "
         "its input format, the algorithm or data structure it needs, its edge cases, or the "
-        "kind of tests that would break a wrong solution to it. Generic advice that fits any "
-        "problem (read carefully, test edge cases) is not relevant.\n\n"
+        "kind of tests that would break a wrong solution to it.\n"
+        "NOT relevant: advice a competent programmer already follows on any problem, such as "
+        "avoiding exponential algorithms for large inputs, reading or splitting the input, "
+        "testing edge cases, the maximum size or all-equal arrays, or checking constraints. "
+        "Also not relevant: a lesson about a technique this problem does not need.\n\n"
         f"<problem>\n{statement}\n</problem>\n\n<lessons>\n{listed}\n</lessons>"
     )
 

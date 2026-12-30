@@ -199,6 +199,12 @@ class StreamBuilder:
             if result is None:
                 continue
             for lp in result.lessons[:1]:
+                if not prompts.stream_lesson_ok(lp.text):
+                    self.trace.event(
+                        "lesson_rejected", role=role, reason="form", text=lp.text[:300]
+                    )
+                    written.append(dict(role=role, outcome=outcome, rejected="form"))
+                    continue
                 dup = self._duplicate_of(lp.skill, lp.text)
                 if dup is not None:
                     self.trace.event(
@@ -300,7 +306,10 @@ def summarize_stream(rows: list[dict]) -> dict:
         duplicates_skipped=sum(
             1 for r in done for w in r.get("lessons", []) if "duplicate_of" in w
         ),
-        no_lesson_problems=sum(1 for r in done if not r.get("lessons")),
+        no_lesson_problems=sum(1 for r in done if not any("id" in w for w in r.get("lessons", []))),
+        lessons_rejected_form=sum(
+            1 for r in done for w in r.get("lessons", []) if w.get("rejected") == "form"
+        ),
         # how often the judge's verdict matched the hidden tests (false successes matter most)
         judged_solved=len(said_solved),
         judged_solved_but_wrong=sum(1 for r in said_solved if not r["A"]),
