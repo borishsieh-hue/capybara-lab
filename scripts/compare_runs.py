@@ -24,7 +24,8 @@ def rows(run: Path) -> dict[str, dict]:
         out = {}
         for i, d in enumerate(dirs):
             for task, r in rows(Path(d)).items():
-                out[f"{task.split('#')[0]}#{i}"] = r
+                base, _, attempt = task.partition("#")
+                out[f"{base}#{i}.{attempt or 0}"] = r  # keep attempts within each run
         return out
     data = json.loads((run / "tasks.json").read_text(encoding="utf-8"))
     return {r["task"]: r for r in data if r.get("status") == "complete"}
