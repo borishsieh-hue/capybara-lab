@@ -51,7 +51,7 @@ def pilot(
         None, help="Condition C: re-rank the embedder's top candidates: none, bm25 or rrf"
     ),
     memory_candidates: int | None = typer.Option(
-        None, min=1, max=50, help="Condition C: how many candidates to re-rank (default 10)"
+        None, min=1, max=500, help="Condition C: how many candidates to re-rank (default 10)"
     ),
     memory_pools: str | None = typer.Option(
         None, help="Condition C: shared (default) or by_role (each role reads its own lessons)"
@@ -385,7 +385,7 @@ def stream(
         None, help="START:END ISO dates, replacing the window of a livecodebench source"
     ),
     rerank: str | None = typer.Option(None, help="Retrieval re-ranking: none, bm25 or rrf"),
-    candidates: int | None = typer.Option(None, min=1, max=50, help="Candidates to re-rank"),
+    candidates: int | None = typer.Option(None, min=1, max=500, help="Candidates to re-rank"),
     pools: str | None = typer.Option(None, help="shared (default) or by_role"),
     query: str | None = typer.Option(None, help="Retrieve with statement (default) or summary"),
     examples: bool | None = typer.Option(
@@ -575,7 +575,7 @@ def llm_picks_cmd(
         None, exists=True, dir_okay=False, help="Summaries: candidates found with the summary"
     ),
     embedder: str = typer.Option("hashing", help="Embedder that finds the candidates"),
-    candidates: int = typer.Option(15, min=2, max=50, help="Candidates the model picks from"),
+    candidates: int = typer.Option(15, min=2, max=500, help="Candidates the model picks from"),
     pools: str = typer.Option("shared", help="shared or by_role"),
     k: int = typer.Option(4, min=1, max=20, help="Lessons picked per role"),
 ) -> None:
