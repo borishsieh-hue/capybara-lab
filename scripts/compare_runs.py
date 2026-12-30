@@ -76,8 +76,8 @@ def sampled_report(runs: list[Path]) -> None:
         b = sum(t[x][1] for x in common) / len(common)
         k = sorted({t[x][2] for x in common})
         print(f"  {n:30} {a:6.1%} / {b:6.1%}   attempts {k}")
-    for idx, label in ((0, "first solution"), (1, "after repairs")):
-        print(f"\nVersus {ref}, {label}: problems with a higher / lower rate, sign test p")
+    for idx, what in ((0, "first solution"), (1, "after repairs")):
+        print(f"\nVersus {ref}, {what}: problems with a higher / lower rate, sign test p")
         for n in names[1:]:
             up = sum(1 for x in common if tables[n][x][idx] > tables[ref][x][idx])
             down = sum(1 for x in common if tables[n][x][idx] < tables[ref][x][idx])
@@ -122,8 +122,8 @@ def main() -> None:
         a = sum(1 for x in tasks if t[x].get("A"))
         b = sum(1 for x in tasks if t[x].get("B"))
         print(f"  {name:28} {a:3} / {b:3}")
-    for key, label in (("A", "first solution"), ("B", "final")):
-        print(f"\nVersus {ref} ({label}): gained / lost")
+    for key, what in (("A", "first solution"), ("B", "final")):
+        print(f"\nVersus {ref} ({what}): gained / lost")
         for name in names[1:]:
             gained = [x for x in tasks if tables[name][x].get(key) and not tables[ref][x].get(key)]
             lost = [x for x in tasks if tables[ref][x].get(key) and not tables[name][x].get(key)]
