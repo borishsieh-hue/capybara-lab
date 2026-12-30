@@ -17,6 +17,7 @@ from capylab.diagnostics import reason_counts
 from capylab.eval.frozen_memory import FrozenMemory
 from capylab.eval.heldout import HeldoutProblem
 from capylab.eval.text_output import TEXT_HELPERS, normalize_text
+from capylab.eval.unicode_fix import repair_lookalikes
 from capylab.judge import compare_results, failure_feedback, values_equal
 from capylab.llm.base import LLMClient, LLMError, Message
 from capylab.llm.structured import extract_json
@@ -198,6 +199,7 @@ class Pair:
     role_wall_s: dict[str, float] = field(default_factory=dict)
     memory: FrozenMemory | None = None  # condition C; None is condition B
     _lessons: dict[str, str] | None = None  # rendered lessons per role
+    unicode_repairs: int = 0  # executions whose look-alike punctuation was repaired
     # What the agents could see, kept for memory building (capylab.eval.memory_stream)
     first_report: JudgeReport | None = None
     visible_inputs: list[list] = field(default_factory=list)
@@ -314,6 +316,10 @@ class Pair:
     ) -> ExecResult:
         if not code:
             return ExecResult(load_error="malformed solution")
+        code, repaired = repair_lookalikes(code)
+        if repaired:
+            self.unicode_repairs += 1
+            self.trace.event("unicode_repaired", stage=stage)
         result = self.sandbox.run(code, entry or self.problem.entry_point, inputs)
         if self.problem.output_kind == "text" and entry is None and result.usable:
             # standard-input tasks: compare what would be printed, not the raw string
@@ -574,7 +580,7 @@ class Pair:
                     if row["initial"] == row["terminal"]
                     else self.judge("judge_B", row["terminal"], p.inputs, ref).all_passed
                 )
-                row.update(status="complete", A=a, B=b)
+                row.update(status="complete", A=a, B=b, unicode_repairs=self.unicode_repairs)
                 self.trace.event("evaluation", A=a, B=b, shared=row["initial"] == row["terminal"])
         except (LLMError, SandboxFailure, OSError) as exc:
             if isinstance(exc, LLMError) and exc.category == "model_mismatch":
