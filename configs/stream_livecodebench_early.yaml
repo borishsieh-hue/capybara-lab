@@ -17,5 +17,7 @@ stream:
   judge: tester            # the Tester's visible tests decide; hidden results are only recorded
   k: 4
   success_min_tests: 3
+  examples_fallback: true  # no Tester verdict: judge the Coder by the statement's examples
+  examples_gate: true      # a Tester "solved" must also pass the statement's examples
   reflect_on_success: true
   reflect_on_rejected: true

@@ -11,6 +11,12 @@ ICLR 2026), with our two roles sharing it.
 2. A judge decides whether the problem counts as solved:
    * `judge: tester` (default): the Tester's visible tests, at least `success_min_tests` of them.
      No ground truth, as in ReasoningBank.
+     With `examples_fallback`, a problem the Tester cannot judge (reference rejected or too
+     few valid tests) is judged by the statement's public worked examples; with
+     `examples_gate`, a Tester "solved" must also pass them. These examples are part of the
+     statement, visible to any contestant (AlphaCode filters samples the same way); hidden
+     tests are never used. Each lesson records `judged_by` (tester, examples,
+     tester+examples, hidden), and `summary.json` reports wrong verdicts per source.
    * `judge: hidden`: the benchmark's hidden tests. An upper bound that is not available in
      real use.
 3. Each role writes at most one lesson from what it saw:

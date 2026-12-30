@@ -127,3 +127,43 @@ def test_cli_window_replaces_the_date_range(tmp_path):
         ],
     )
     assert result.exit_code != 0 and "livecodebench source" in result.output
+
+
+def _cfg_examples(tmp_path, **stream):
+    cfg = _cfg(tmp_path, examples_fallback=True, examples_gate=True, **stream)
+    return cfg.model_copy(update={"reference_retries": 0})
+
+
+def test_examples_judge_the_coder_when_the_tester_gives_no_verdict(tmp_path, sandbox):
+    rejected = {"reference": BAD_STDIN, "inputs": [["2 2\n"], ["3 4\n"]]}  # fails "1 2" -> "3"
+    script = Script(
+        {"code": GOOD_STDIN}, rejected, L1, L2,  # first: passes the statement's example
+        {"code": BAD_STDIN}, rejected, L3, L4,  # second: fails it
+    )  # fmt: skip
+    out = tmp_path / "run"
+    summary = run_stream(_cfg_examples(tmp_path), out, client=script)
+    rows = json.loads((out / "stream.json").read_text())
+    assert [r["reference_rejected"] for r in rows] == [True, True]
+    assert [r["judged"] for r in rows] == ["solved", "failed"]
+    assert [r["judged_by"] for r in rows] == ["examples", "examples"]
+    assert [w["outcome"] for w in rows[1]["lessons"]] == ["coder_failed", "rejected"]
+    coder_reflection = next(m for m in script.seen if "FIRST solution failed" in m)
+    assert "Worked examples checked" in coder_reflection and "10 20" not in coder_reflection
+    assert summary["judged_by"]["examples"] == dict(
+        problems=2, solved_but_wrong=0, failed_but_right=0
+    )
+
+
+def test_examples_gate_overrules_a_tester_success(tmp_path, sandbox):
+    # right on the Tester's inputs, wrong on the statement's example "1 2"
+    tricky = (
+        "def solve(stdin):\n    a, b = map(int, stdin.split())\n"
+        "    return '0' if (a, b) == (1, 2) else str(a + b)\n"
+    )
+    script = Script({"code": tricky}, INPUTS, L1, L2, {"code": GOOD_STDIN}, INPUTS, L3, L4)
+    out = tmp_path / "run"
+    run_stream(_cfg_examples(tmp_path), out, client=script)
+    rows = json.loads((out / "stream.json").read_text())
+    assert rows[0]["visible_first_pass"] is True
+    assert rows[0]["judged"] == "failed" and rows[0]["judged_by"] == "tester+examples"
+    assert rows[1]["judged"] == "solved" and rows[1]["judged_by"] == "tester+examples"

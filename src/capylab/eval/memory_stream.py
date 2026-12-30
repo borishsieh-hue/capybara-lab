@@ -66,6 +66,7 @@ class StreamBuilder:
         self.trace = trace
         self.embedder = embedder
         self.usd = 0.0
+        self._judge_source: str | None = None
 
     # ------------------------------------------------------------------ reflection
     def _ask(self, prompt: str, role: str) -> ReflectionOutput | None:
@@ -124,8 +125,10 @@ class StreamBuilder:
         out: list[tuple[str, str, dict]] = []
 
         # The Coder: solved or failed, by the chosen judge
+        examples_failure = ""
+        source: str | None = None
         if st.judge == "hidden":
-            judged = "solved" if row["A"] else "failed"
+            judged, source = ("solved" if row["A"] else "failed"), "hidden"
         elif report is not None and n_valid:
             judged = (
                 "solved"
@@ -134,13 +137,28 @@ class StreamBuilder:
                 if not report.all_passed
                 else None  # passed, but too few tests to trust
             )
+            source = "tester" if judged else None
         else:
-            judged = None  # no usable visible tests: nothing to learn from
+            judged = None  # no usable visible tests
+        if st.judge == "tester" and (
+            (judged is None and st.examples_fallback) or (judged == "solved" and st.examples_gate)
+        ):
+            n_ex, ok, examples_failure = pair.check_examples(row["initial"], "coder_examples")
+            if n_ex:
+                if judged is None:
+                    judged, source = ("solved" if ok else "failed"), "examples"
+                    n_valid = n_ex
+                elif not ok:
+                    judged, source = "failed", "tester+examples"
+                else:
+                    source = "tester+examples"
+        self._judge_source = source
         if judged == "failed":
             feedback = (
                 failure_feedback(report)[:3000]
                 if report and not report.all_passed
-                else ("The solution was wrong (no visible failing test is available).")
+                else examples_failure[:3000]
+                or "The solution was wrong (no visible failing test is available)."
             )
             out.append(
                 ("coder", "coder_failed", dict(code=row["initial"], feedback=feedback, **common))
@@ -198,6 +216,7 @@ class StreamBuilder:
                         dict(
                             outcome=outcome,
                             judge=self.stream.judge,
+                            judged_by=self._judge_source if role == "coder" else "tester",
                             visible_tests=pair.first_report.n_valid if pair.first_report else 0,
                         )
                     ),
@@ -246,6 +265,7 @@ class StreamBuilder:
                 visible_first_pass=report.all_passed if report and report.n_valid else None,
                 reference_rejected=bool(row.get("reference_rejected")),
                 judged=judged,
+                judged_by=self._judge_source,
                 lessons=written,
             )
         else:
@@ -287,6 +307,19 @@ def summarize_stream(rows: list[dict]) -> dict:
         judged_failed=len(said_failed),
         judged_failed_but_right=sum(1 for r in said_failed if r["A"]),
         unjudged=len(done) - len(judged),
+        # per judge source: problems, and verdicts the hidden tests disagree with
+        judged_by={
+            src: dict(
+                problems=sum(1 for r in judged if r.get("judged_by") == src),
+                solved_but_wrong=sum(
+                    1 for r in said_solved if r.get("judged_by") == src and not r["A"]
+                ),
+                failed_but_right=sum(
+                    1 for r in said_failed if r.get("judged_by") == src and r["A"]
+                ),
+            )
+            for src in sorted({r.get("judged_by") or "?" for r in judged})
+        },
         usd_est=round(sum(r.get("usd_est") or 0 for r in rows), 4),
     )
 

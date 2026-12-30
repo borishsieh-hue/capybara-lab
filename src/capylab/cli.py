@@ -374,6 +374,12 @@ def stream(
     candidates: int | None = typer.Option(None, min=1, max=50, help="Candidates to re-rank"),
     pools: str | None = typer.Option(None, help="shared (default) or by_role"),
     query: str | None = typer.Option(None, help="Retrieve with statement (default) or summary"),
+    examples: bool | None = typer.Option(
+        None,
+        "--examples/--no-examples",
+        help="Tester judge: use the statement's examples when the Tester gives no verdict, "
+        "and require them for a Tester 'solved'",
+    ),
 ) -> None:
     """Build memory by solving problems oldest first (docs/memory-stream.md)."""
     import yaml
@@ -407,6 +413,8 @@ def stream(
             "candidates": candidates,
             "pools": pools,
             "query": query,
+            "examples_fallback": examples,
+            "examples_gate": examples,
         }
         data["stream"] = {
             **(data.get("stream") or {}),

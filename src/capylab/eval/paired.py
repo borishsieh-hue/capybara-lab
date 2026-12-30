@@ -336,24 +336,36 @@ class Pair:
         result = self.execute(stage, code, valid) if valid else None
         return compare_results(inputs, [], reference, result)
 
-    def examples_pass(self, reference: str) -> tuple[int, bool]:
-        """Run the Tester's reference on the public worked examples, if the prompt has any."""
+    def check_examples(self, code: str, stage: str) -> tuple[int, bool, str]:
+        """Run ``code`` on the statement's public worked examples: (count, all pass, failure).
+
+        These examples are part of the problem statement, visible to any contestant; the
+        benchmark's hidden tests are never used here.
+        """
         p = self.problem
         checks = p.examples if p.examples is not None else public_examples(p.prompt, p.entry_point)
         if not checks:
-            return 0, True
-        result = self.execute(
-            "reference_examples", examples_program(reference, checks), [[]], EXAMPLES_ENTRY
-        )
+            return 0, True, ""
+        if not code:
+            return len(checks), False, "No solution was produced."
+        result = self.execute(stage, examples_program(code, checks), [[]], EXAMPLES_ENTRY)
         ok = result.usable and result.results[0].ok and result.results[0].value is True
+        failure = ""
         if not ok:
             error = result.load_error or result.fatal_error
             if not error and result.results:
                 error = result.results[0].error or f"returned {result.results[0].value!r}"
-            self._examples_failure = "\n".join(
+            failure = "\n".join(
                 ["Worked examples checked:", *checks, f"Result: {error or 'failed'}"]
             )
-        return len(checks), ok
+        return len(checks), ok, failure
+
+    def examples_pass(self, reference: str) -> tuple[int, bool]:
+        """Run the Tester's reference on the public worked examples, if the prompt has any."""
+        n, ok, failure = self.check_examples(reference, "reference_examples")
+        if not ok:
+            self._examples_failure = failure
+        return n, ok
 
     def score_expected(self, row: dict, inputs: list[list], ref: ExecResult) -> None:
         """Compare the Tester's expected outputs with the canonical ones. Metrics only:

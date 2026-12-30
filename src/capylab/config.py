@@ -125,6 +125,11 @@ class StreamConfig(BaseModel):
     # technique and pitfalls (one extra call per problem; the agents never see it)
     query: Literal["statement", "summary"] = "statement"
     success_min_tests: int = Field(default=3, ge=1, le=50)
+    # judge: tester only. The statement's public worked examples (visible to any contestant):
+    # examples_fallback judges the Coder by them when the Tester gives no verdict (reference
+    # rejected or too few tests); examples_gate also requires them for a Tester "solved".
+    examples_fallback: bool = False
+    examples_gate: bool = False
     reflect_on_success: bool = True
     reflect_on_rejected: bool = True
     write_dedup: float | None = Field(default=None, gt=0.0, le=1.0)
