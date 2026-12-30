@@ -54,7 +54,8 @@ def pick_messages(statement: str, lessons: list, k: int, limit: int = 6000) -> l
             "Do not solve the problem.\n"
             f"Choose at most {k} lessons that would concretely help a programmer solve THIS "
             "problem or a tester break wrong solutions to it (its input format, the technique "
-            "it needs, its edge cases). Skip generic advice. Fewer is fine if few apply.\n"
+            "it needs, its edge cases). Skip generic advice. Fewer is fine if few apply, and "
+            '{"ids": []} if none would help: irrelevant lessons distract.\n'
             'Reply as {"ids": ["<lesson id>", ...]} with the most useful first.\n\n'
             f"<problem>\n{text}\n</problem>\n\n<lessons>\n{listed}\n</lessons>",
         ),
@@ -62,11 +63,14 @@ def pick_messages(statement: str, lessons: list, k: int, limit: int = 6000) -> l
 
 
 def parse_picks(obj: object, candidates: list, k: int) -> list:
-    """Valid picked lessons in the model's order; the first ``k`` candidates if none."""
+    """Valid picked lessons in the model's order. An explicit empty list shows no lessons (the
+    model judged none useful); an unreadable reply falls back to the first ``k`` candidates."""
     ids = obj.get("ids") if isinstance(obj, dict) else None
     by_id = {x.id: x for x in candidates}
     picked = []
     for i in ids if isinstance(ids, list) else []:
         if isinstance(i, str) and i in by_id and by_id[i] not in picked:
             picked.append(by_id[i])
-    return picked[:k] if picked else candidates[:k]
+    if isinstance(ids, list):
+        return picked[:k]
+    return candidates[:k]

@@ -226,8 +226,9 @@ def test_llm_picks_feed_retrieval_eval():
     method = Method("m", "hashing", "llm", 5)
     picks = llm_picks(PROBLEMS, LESSONS, script, method, k=2)
     assert picks["a"] == {"coder": ["L1", "L3"], "tester": ["L1", "L3"]}
-    assert len(picks["c"]["coder"]) == 2  # nothing picked: the top candidates
+    assert picks["c"]["coder"] == []  # the model chose none: nothing is shown
     result = evaluate(PROBLEMS, LESSONS, LABELS, method, k=2, picks=picks)
-    assert result["both"]["precision_at_k"] == pytest.approx(
-        3 / 5, abs=1e-3
-    )  # a: 2/2, b: 1/1, c: 0/2
+    assert result["both"]["precision_at_k"] == pytest.approx(1.0)  # a: 2/2, b: 1/1, c: none
+    from capylab.memory.query import parse_picks
+
+    assert [x.id for x in parse_picks("not json", LESSONS, 2)] == ["L1", "L2"]
