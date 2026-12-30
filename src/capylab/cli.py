@@ -63,6 +63,12 @@ def pilot(
     samples: int | None = typer.Option(
         None, min=1, max=20, help="Independent attempts per problem (seed + i)"
     ),
+    memory_coder_only: bool = typer.Option(
+        False, help="Only the Coder reads memory (the Tester sees no lessons)"
+    ),
+    memory_at_repair: bool = typer.Option(
+        False, help="Show lessons only at repairs, retrieved with the failing tests (Coder only)"
+    ),
     memory_kind: str | None = typer.Option(
         None, help="Condition C: lessons (default) or examples (from capylab build-examples)"
     ),
@@ -129,6 +135,8 @@ def pilot(
                         ("kind", memory_kind),
                         ("k", memory_k),
                         ("labels", str(memory_labels) if memory_labels else None),
+                        ("tester_reads", False if memory_coder_only else None),
+                        ("when", "repair" if memory_at_repair else None),
                     )
                     if value is not None
                 },

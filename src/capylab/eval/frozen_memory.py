@@ -59,6 +59,7 @@ class FrozenMemory:
     pools: str = "shared"  # shared | by_role
     query: str = "statement"  # statement | summary (a model-written summary picks lessons)
     oracle: dict[str, set[str]] | None = None  # mode oracle: task -> relevant lesson ids
+    when: str = "start"  # start | repair (lessons shown to the Coder at each repair only)
 
     @classmethod
     def from_config(cls, cfg: PairedMemory, seed: int | None) -> FrozenMemory:
@@ -82,6 +83,7 @@ class FrozenMemory:
             candidates=cfg.candidates,
             pools=cfg.pools,
             query=cfg.query,
+            when=cfg.when,
         )
 
     def for_problem(
