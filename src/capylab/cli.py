@@ -620,6 +620,45 @@ def llm_picks_cmd(
     typer.echo(json.dumps(dict(problems=len(picked))))
 
 
+@app.command("translate-lessons")
+def translate_lessons(
+    memory_run: Path = typer.Option(..., file_okay=False, help="Memory run to translate"),
+    memory_generation: int = typer.Option(..., min=0, help="Snapshot after this generation"),
+    out: Path = typer.Option(..., help="New memory run (a copy plus translated lessons)"),
+    llm: str | None = typer.Option(None, help="Model profile (configs/models)"),
+    allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+) -> None:
+    """Role translation: add Coder versions of the Tester's lessons to a copy of the memory."""
+    from pydantic import ValidationError
+
+    from capylab.config import LLMConfig
+    from capylab.llm.base import make_client
+    from capylab.memory.translate import translate_memory
+
+    try:
+        data: dict = {}
+        if llm is not None:
+            from capylab.models import apply_profile, load_profile
+
+            data = apply_profile({}, load_profile(llm), with_rates=True)
+        llm_cfg = LLMConfig.model_validate(data.get("llm") or {})
+        if llm_cfg.provider != "mock" and not allow_paid:
+            raise ValueError("Live inference requires --allow-paid")
+        if not (memory_run / "run.db").is_file():
+            raise ValueError(f"no run.db in {memory_run}")
+    except (ValidationError, ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    summary = translate_memory(
+        memory_run,
+        memory_generation,
+        out,
+        make_client(llm_cfg),
+        temperature=llm_cfg.temperature,
+        max_tokens=llm_cfg.max_tokens,
+    )
+    typer.echo(json.dumps(summary))
+
+
 @app.command("retrieval-eval")
 def retrieval_eval(
     labels: Path = typer.Option(..., exists=True, dir_okay=False, help="From relevance-label"),
