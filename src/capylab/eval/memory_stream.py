@@ -217,6 +217,9 @@ class StreamBuilder:
             tester_reads=st.tester_reads,
             seed=self.cfg.seed,
             embedder=self.embedder,
+            rerank=st.rerank,
+            candidates=st.candidates,
+            pools=st.pools,
         )
         self.trace.bind(task=problem.task_id)
         start = time.monotonic()

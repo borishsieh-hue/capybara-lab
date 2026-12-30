@@ -196,7 +196,7 @@ class Pair:
     sandbox_s: dict[str, float] = field(default_factory=dict)
     role_wall_s: dict[str, float] = field(default_factory=dict)
     memory: FrozenMemory | None = None  # condition C; None is condition B
-    _lessons: str | None = None
+    _lessons: dict[str, str] | None = None  # rendered lessons per role
     # What the agents could see, kept for memory building (capylab.eval.memory_stream)
     first_report: JudgeReport | None = None
     visible_inputs: list[list] = field(default_factory=list)
@@ -218,13 +218,14 @@ class Pair:
         """One generation per request, including malformed or truncated replies."""
         p, llm = self.problem, self.cfg.llm
         sees_memory = self.memory is not None and (role != "tester" or self.memory.tester_reads)
+        role_key = "tester" if role.startswith("tester") else "coder"
         prompt = prompts.paired_prompt(
             p.prompt,
             p.entry_point,
             role,
             with_reference=self.tester_reference,
             shape=self.cfg.input_shape_hint,
-            lessons=self._lessons if sees_memory else None,
+            lessons=(self._lessons or {}).get(role_key) if sees_memory else None,
             **context,
         )
         messages = [
@@ -488,15 +489,19 @@ class Pair:
         self.trace.bind(task=p.task_id)
         snapshot = EMPTY_MEMORY
         if self.memory is not None:
-            shown = self.memory.for_problem(p.task_id, p.prompt)
-            self._lessons = self.memory.render(shown)
-            row["memory_ids"] = [lesson.id for lesson in shown]
+            by_role = self.memory.for_roles(p.task_id, p.prompt)
+            self._lessons = {r: self.memory.render(ls) for r, ls in by_role.items()}
+            ids = [lesson.id for ls in by_role.values() for lesson in ls]
+            row["memory_ids"] = list(dict.fromkeys(ids))
+            row["memory_ids_by_role"] = {r: [x.id for x in ls] for r, ls in by_role.items()}
             snapshot = dict(
                 EMPTY_MEMORY,
                 retrieval=True,
                 lessons=row["memory_ids"],
+                lessons_by_role=row["memory_ids_by_role"],
                 mode=self.memory.mode,
                 tester_reads=self.memory.tester_reads,
+                pools=self.memory.pools,
             )
         self.trace.event("memory_before", snapshot=snapshot)
         try:

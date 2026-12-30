@@ -47,6 +47,15 @@ def pilot(
     memory_embedder: str | None = typer.Option(
         None, help="Condition C: retrieval embedder (hashing or sentence-transformers:<model>)"
     ),
+    memory_rerank: str | None = typer.Option(
+        None, help="Condition C: re-rank the embedder's top candidates: none, bm25 or rrf"
+    ),
+    memory_candidates: int | None = typer.Option(
+        None, min=1, max=50, help="Condition C: how many candidates to re-rank (default 10)"
+    ),
+    memory_pools: str | None = typer.Option(
+        None, help="Condition C: shared (default) or by_role (each role reads its own lessons)"
+    ),
 ) -> None:
     """Fixed-problem baselines: Coder alone (A), Coder + Tester (B), and B + frozen memory (C)."""
     import subprocess
@@ -82,7 +91,16 @@ def pilot(
                 "run": str(memory_run),
                 "generation": memory_generation,
                 "mode": memory_mode,
-                **({"embedder": memory_embedder} if memory_embedder else {}),
+                **{
+                    key: value
+                    for key, value in (
+                        ("embedder", memory_embedder),
+                        ("rerank", memory_rerank),
+                        ("candidates", memory_candidates),
+                        ("pools", memory_pools),
+                    )
+                    if value is not None
+                },
             }
         cfg = PairedConfig.model_validate(data)
         if dry_run:
@@ -348,6 +366,9 @@ def stream(
     window: str | None = typer.Option(
         None, help="START:END ISO dates, replacing the window of a livecodebench source"
     ),
+    rerank: str | None = typer.Option(None, help="Retrieval re-ranking: none, bm25 or rrf"),
+    candidates: int | None = typer.Option(None, min=1, max=50, help="Candidates to re-rank"),
+    pools: str | None = typer.Option(None, help="shared (default) or by_role"),
 ) -> None:
     """Build memory by solving problems oldest first (docs/memory-stream.md)."""
     import yaml
@@ -373,7 +394,14 @@ def stream(
                 raise ValueError("--window needs a livecodebench source")
             directory = source.split(":", 1)[1].rsplit(":", 2)[0]
             data["source"] = f"livecodebench:{directory}:{window}"
-        overrides = {"judge": judge, "embedder": embedder, "write_dedup": dedup}
+        overrides = {
+            "judge": judge,
+            "embedder": embedder,
+            "write_dedup": dedup,
+            "rerank": rerank,
+            "candidates": candidates,
+            "pools": pools,
+        }
         data["stream"] = {
             **(data.get("stream") or {}),
             **{k: v for k, v in overrides.items() if v is not None},
@@ -386,6 +414,110 @@ def stream(
         typer.echo(f"Stopped: {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo(json.dumps(summary, sort_keys=True))
+
+
+def _retrieval_inputs(config: Path, memory_run: Path, memory_generation: int, llm: str | None):
+    import yaml
+
+    from capylab.config import PairedConfig
+    from capylab.eval.frozen_memory import load_snapshot
+    from capylab.eval.heldout import load_heldout
+
+    data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise ValueError("Expected a YAML mapping")
+    if llm is not None:
+        from capylab.models import apply_profile, load_profile
+
+        data = apply_profile(data, load_profile(llm), with_rates=True)
+    cfg = PairedConfig.model_validate(data)
+    problems = load_heldout(cfg.source, limit=cfg.limit, seed=cfg.seed, max_inputs=cfg.max_inputs)
+    lessons = load_snapshot(memory_run, memory_generation)
+    return cfg, problems, lessons
+
+
+@app.command("relevance-label")
+def relevance_label(
+    config: Path = typer.Option(..., exists=True, dir_okay=False, help="Paired YAML (problems)"),
+    memory_run: Path = typer.Option(..., file_okay=False, help="Run whose memory to label"),
+    memory_generation: int = typer.Option(..., min=0, help="Snapshot after this generation"),
+    out: Path = typer.Option(..., help="Labels JSON to write"),
+    llm: str | None = typer.Option(None, help="Model profile that labels (configs/models)"),
+    allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+    mock: bool = typer.Option(False, help="Offline simulator (marks nothing; for checks)"),
+    chunk: int = typer.Option(40, min=5, max=200, help="Lessons per labelling call"),
+) -> None:
+    """Mark which stored lessons are relevant to each test problem (docs/retrieval-eval.md)."""
+    from pydantic import ValidationError
+
+    from capylab.eval.retrieval_eval import label_relevance, save_labels
+    from capylab.llm.base import make_client
+
+    try:
+        cfg, problems, lessons = _retrieval_inputs(config, memory_run, memory_generation, llm)
+        if mock:
+            cfg = cfg.model_copy(update={"llm": cfg.llm.model_copy(update={"provider": "mock"})})
+        if cfg.llm.provider != "mock" and not allow_paid:
+            raise ValueError("Live inference requires --allow-paid")
+        if out.exists():
+            raise ValueError(f"{out} exists: choose another --out")
+    except (ValidationError, ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    calls = len(problems) * -(-len(lessons) // chunk)
+    typer.echo(f"{len(problems)} problems x {len(lessons)} lessons: {calls} calls", err=True)
+    labels = label_relevance(
+        problems,
+        lessons,
+        make_client(cfg.llm),
+        chunk=chunk,
+        max_tokens=cfg.llm.max_tokens,
+        seed=cfg.seed,
+        progress=lambda n, total: typer.echo(f"  {n}/{total}", err=True) if n % 10 == 0 else None,
+    )
+    meta = dict(
+        memory_run=str(memory_run),
+        memory_generation=memory_generation,
+        source=cfg.source,
+        limit=cfg.limit,
+        seed=cfg.seed,
+        labeller=cfg.llm.model or cfg.llm.provider,
+        lessons=len(lessons),
+    )
+    save_labels(out, labels, meta)
+    marked = sum(v for row in labels.values() for v in row.values())
+    typer.echo(json.dumps(dict(problems=len(labels), lessons=len(lessons), relevant_marks=marked)))
+
+
+@app.command("retrieval-eval")
+def retrieval_eval(
+    labels: Path = typer.Option(..., exists=True, dir_okay=False, help="From relevance-label"),
+    config: Path = typer.Option(..., exists=True, dir_okay=False, help="Same paired YAML"),
+    memory_run: Path = typer.Option(..., file_okay=False, help="Same memory run"),
+    memory_generation: int = typer.Option(..., min=0, help="Same generation"),
+    k: int = typer.Option(4, min=1, max=20, help="Lessons shown per role"),
+    out: Path | None = typer.Option(None, help="Also write the results as JSON"),
+) -> None:
+    """Compare retrieval methods against the labels, offline (docs/retrieval-eval.md)."""
+    from pydantic import ValidationError
+
+    from capylab.eval.retrieval_eval import compare, load_labels, table
+
+    try:
+        cfg, problems, lessons = _retrieval_inputs(config, memory_run, memory_generation, None)
+        marks, meta = load_labels(labels)
+        if meta.get("memory_run") not in (None, str(memory_run)) or meta.get(
+            "memory_generation"
+        ) not in (None, memory_generation):
+            raise ValueError("labels were made for another memory run or generation")
+        missing = [x.id for x in lessons if any(x.id not in row for row in marks.values())]
+        if missing:
+            raise ValueError(f"{len(missing)} lessons have no labels: label this memory again")
+    except (ValidationError, ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    results = compare(problems, lessons, marks, k=k, seed=cfg.seed)
+    typer.echo(table(results))
+    if out is not None:
+        out.write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 
 @app.command("pilot-check")

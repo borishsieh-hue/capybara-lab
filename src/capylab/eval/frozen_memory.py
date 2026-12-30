@@ -54,6 +54,9 @@ class FrozenMemory:
     tester_reads: bool = True
     seed: int | None = None
     embedder: Embedder = field(default_factory=lambda: make_embedder("hashing"))
+    rerank: str = "none"
+    candidates: int = 10
+    pools: str = "shared"  # shared | by_role
 
     @classmethod
     def from_config(cls, cfg: PairedMemory, seed: int | None) -> FrozenMemory:
@@ -64,12 +67,17 @@ class FrozenMemory:
             tester_reads=cfg.tester_reads,
             seed=seed,
             embedder=make_embedder(cfg.embedder),
+            rerank=cfg.rerank,
+            candidates=cfg.candidates,
+            pools=cfg.pools,
         )
 
-    def for_problem(self, task_id: str, query: str) -> list[Lesson]:
+    def for_problem(self, task_id: str, query: str, role: str | None = None) -> list[Lesson]:
+        """Lessons for one problem: the shared pool, or ``role``'s own lessons (by_role)."""
         if self.mode == "empty":
             return []
-        rng = random.Random(f"{self.seed}-{task_id}")
+        authors = (role,) if self.pools == "by_role" and role is not None else None
+        rng = random.Random(f"{self.seed}-{task_id}" + (f"-{role}" if authors else ""))
         return retrieve(
             query,
             self.lessons,
@@ -77,7 +85,21 @@ class FrozenMemory:
             mode=RetrievalMode(self.mode),
             embedder=self.embedder,
             rng=rng,
+            rerank=self.rerank,
+            candidates=self.candidates,
+            authors=authors,
         )
+
+    def for_roles(self, task_id: str, query: str) -> dict[str, list[Lesson]]:
+        """What each role reads for one problem (the Tester reads nothing unless tester_reads)."""
+        if self.pools == "by_role":
+            shown = {r: self.for_problem(task_id, query, r) for r in ("coder", "tester")}
+        else:
+            lessons = self.for_problem(task_id, query)
+            shown = {"coder": lessons, "tester": lessons}
+        if not self.tester_reads:
+            shown["tester"] = []
+        return shown
 
     @staticmethod
     def render(lessons: list[Lesson]) -> str:
@@ -96,4 +118,7 @@ class FrozenMemory:
             mode=self.mode,
             k=self.k,
             tester_reads=self.tester_reads,
+            rerank=self.rerank,
+            candidates=self.candidates,
+            pools=self.pools,
         )
