@@ -75,8 +75,13 @@ def values_equal(a: Any, b: Any, rel_tol: float = 1e-6, abs_tol: float = 1e-9) -
     """Deep equality on harness-encoded values with float tolerance."""
     if isinstance(a, bool) or isinstance(b, bool):
         return type(a) is type(b) and a == b
+    if isinstance(a, int) and isinstance(b, int):
+        return a == b  # exact; ints too large for a float would overflow math.isclose
     if isinstance(a, int | float) and isinstance(b, int | float):
-        return math.isclose(a, b, rel_tol=rel_tol, abs_tol=abs_tol)
+        try:
+            return math.isclose(a, b, rel_tol=rel_tol, abs_tol=abs_tol)
+        except OverflowError:  # a huge int against a float: no float is that close
+            return False
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(
             values_equal(x, y, rel_tol, abs_tol) for x, y in zip(a, b, strict=True)

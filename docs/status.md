@@ -5,6 +5,14 @@
 Read this first to see where the experiments stand. Newest entry on top. Each entry lists
 what changed, what we found and what is still open.
 
+## 2026-12-23: lesson sources, full HumanEval+ C vs empty, diagnosis (Boris)
+
+* New optional lesson sources (solved and rejected tasks): an 8-generation loop wrote 68 lessons instead of 2 ([lesson-sources.md](lesson-sources.md)).
+* All of HumanEval+, GPT-OSS-20B, 68 lessons vs empty memory: 138 = 138 solved (first attempt 140 vs 136, p = 0.39). Tester feedback breaks about as many solutions as it fixes (about 10% false alarms).
+* Diagnosis, research direction and algorithm ideas (delayed disclosure, audited admission): [notes-2026-12-23.md](notes-2026-12-23.md).
+* Built, not yet tested on real runs: write-time de-duplication, semantic retrieval option.
+* Fixed: huge-int comparison crash in `values_equal`.
+
 ## 2026-12-22: HumanEval+ A vs B, training loop, first C run (Boris)
 
 Full results and the full flow: [results-2026-12-22.md](results-2026-12-22.md).

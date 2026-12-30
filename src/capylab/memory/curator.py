@@ -89,6 +89,12 @@ def has_evidence(lesson: Lesson) -> bool:
         return False
     if not isinstance(ev, dict):
         return False
+    # Optional sources (loop.reflect_on_success / reflect_on_rejected) label their outcome.
+    outcome = ev.get("outcome")
+    if outcome == "solved":
+        return bool(ev.get("valid_tests")) and ev.get("first_pass_rate") == 1.0
+    if outcome == "rejected":
+        return bool(ev.get("reference_errors"))
     if lesson.author == "tester":
         return bool(ev.get("kills")) or bool(ev.get("invalid"))
     rate = ev.get("first_pass_rate")

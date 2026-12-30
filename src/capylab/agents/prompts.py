@@ -348,6 +348,66 @@ If there is nothing general to learn, return an empty list.
 JSON shape: {{"lessons": [{{"text": "...", "skill": "snake_case_skill"}}]}}"""
 
 
+CONCRETE_LESSON_NOTE = """The lesson must be CONCRETE and actionable: name a specific technique or check, for
+example "Deduplicate values before ranking them" or "Probe inputs where all elements are equal".
+Vague advice such as "check edge cases carefully" or "read the task closely" is not a lesson.
+Do not mention this task's function name or specific values.
+If there is nothing concrete and general to learn, return an empty list.
+JSON shape: {"lessons": [{"text": "...", "skill": "snake_case_skill"}]}"""
+
+
+def coder_reflect_success(*, task: TaskSpec, code: str, n_tests: int) -> str:
+    """Optional (loop.reflect_on_success): a lesson from a first solution that passed."""
+    return f"""Reflect on this episode as the Coder. Outcome: your FIRST solution passed all {n_tests} of
+the Tester's tests.
+
+Task:
+{_untrusted("task", task_public_view(task))}
+
+Your solution:
+{_untrusted("code", code)}
+
+Write at most ONE reusable technique from this solution that would help you solve FUTURE,
+DIFFERENT tasks correctly.
+{CONCRETE_LESSON_NOTE}"""
+
+
+def tester_reflect_no_kill(*, task: TaskSpec, inputs: list[str], n_tests: int) -> str:
+    """Optional (loop.reflect_on_success): the Coder passed every test, so nothing was exposed."""
+    return f"""Reflect on this episode as the Tester. Outcome: the Coder's first solution passed all {n_tests}
+of your tests, so your tests exposed no weakness.
+
+Task:
+{_untrusted("task", task.model_dump_json(indent=2, exclude={"reference_solution"}))}
+
+Your test inputs:
+{_untrusted("inputs", chr(10).join(inputs) or "(none)")}
+
+Write at most ONE lesson about a kind of input or task that would be more likely to expose a
+weakness next time.
+{CONCRETE_LESSON_NOTE}"""
+
+
+def tester_reflect_rejected(*, task: TaskSpec, errors: list[str], retries: int) -> str:
+    """Optional (loop.reflect_on_rejected): the task was dropped at the reference check."""
+    return f"""Reflect on this episode as the Tester. Outcome: your task was DROPPED because your reference
+solution did not reproduce your own examples, after {retries} correction attempt(s).
+
+Task, with your reference solution:
+{_untrusted("task", task.model_dump_json(indent=2))}
+
+Where the reference and the examples disagreed:
+{_untrusted("errors", chr(10).join(errors[:6]) or "(none)")}
+
+The program already runs your reference on every example; that check is what rejected this
+task, so do NOT suggest running, checking or verifying the examples. Instead, name the specific
+mistake: which kind of case did the reference or an example get wrong, and why (for example
+"Python's % on negative numbers", "off-by-one at the end of a range", "rounding a float").
+
+Write at most ONE lesson about avoiding that kind of mistake in future tasks.
+{CONCRETE_LESSON_NOTE}"""
+
+
 PAIRED_VERSION = "paired-v2"
 
 

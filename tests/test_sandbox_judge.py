@@ -59,6 +59,10 @@ def test_values_equal_tolerance_and_types():
     assert values_equal(0.1 + 0.2, 0.3)
     assert not values_equal(True, 1)
     assert values_equal([1, [2.0]], [1, [2]])
+    big = 10**400  # larger than any float (e.g. a factorial): compared exactly, no OverflowError
+    assert values_equal(big, big)
+    assert not values_equal(big, big + 1)
+    assert not values_equal(big, 1.5)
     assert values_equal({"__dict__": [["a", 1], ["b", 2]]}, {"__dict__": [["b", 2], ["a", 1]]})
     assert not values_equal([1, 2], [1, 2, 3])
 

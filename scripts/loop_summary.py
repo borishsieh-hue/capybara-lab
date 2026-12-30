@@ -8,6 +8,7 @@ after the Tester fixes (PR #17) comparable: reference failures are tasks dropped
 reference did not reproduce its own examples ("task_invalid"). "Scored" counts valid tasks
 with at least one valid test, including tasks where the attack failed and the examples were
 used as tests (Chitse's comparison.md counts Tester suites only, so it can be one lower).
+With --lessons-from all, lessons are also broken down by source (docs/lesson-sources.md).
 """
 
 from __future__ import annotations
@@ -22,7 +23,14 @@ from pathlib import Path
 def summarize(run: Path) -> dict:
     con = sqlite3.connect(f"file:{run / 'run.db'}?mode=ro", uri=True)
     rows = con.execute("SELECT valid, end_reason, first_pass_rate, solved FROM tasks").fetchall()
-    lessons = con.execute("SELECT COUNT(*) FROM lessons").fetchone()[0]
+    lesson_sources: Counter = Counter()
+    for (ev,) in con.execute("SELECT evidence FROM lessons"):
+        try:
+            outcome = json.loads(ev).get("outcome")
+        except (TypeError, ValueError, AttributeError):
+            outcome = None
+        lesson_sources[outcome or "failure"] += 1  # unlabeled = default failure rule
+    lessons = sum(lesson_sources.values())
     con.close()
     ends = Counter(r[1] for r in rows)
     valid = [r for r in rows if r[0]]
@@ -36,11 +44,13 @@ def summarize(run: Path) -> dict:
         "solved_first": sum(1 for r in with_tests if r[2] == 1.0),
         "solved_final": sum(1 for r in with_tests if r[3]),
         "lessons": lessons,
+        "lesson_sources": lesson_sources,
         "retries": Counter(),
         "refill_valid": 0,
         "refill_proposed": 0,
         "invalid_reasons": Counter(),
         "served": Counter(),
+        "duplicates": 0,
     }
     trace = run / "trace.jsonl"
     if trace.exists():
@@ -55,6 +65,8 @@ def summarize(run: Path) -> dict:
             elif node == "refill_inputs":
                 out["refill_valid"] += e.get("valid", 0)
                 out["refill_proposed"] += e.get("proposed", 0)
+            elif node == "lesson_duplicate":
+                out["duplicates"] += 1
             elif node == "expected":
                 out["invalid_reasons"].update(e.get("reasons") or {})
             if e.get("served_model"):
@@ -81,6 +93,7 @@ def main(paths: list[str]) -> int:
         print(
             f"  solved first try {s['solved_first']}/{s['with_tests']}  "
             f"after repair {s['solved_final']}/{s['with_tests']}  lessons {s['lessons']}"
+            + (f" {dict(s['lesson_sources'])}" if set(s["lesson_sources"]) - {"failure"} else "")
         )
         if s["retries"] or s["refill_proposed"] or s["invalid_reasons"]:
             print(
@@ -88,6 +101,8 @@ def main(paths: list[str]) -> int:
                 f"{s['refill_valid']}/{s['refill_proposed']}  invalid inputs "
                 f"{dict(s['invalid_reasons']) or 0}"
             )
+        if s["duplicates"]:
+            print(f"  duplicate lessons skipped {s['duplicates']}")
         print(f"  answered by: {dict(s['served']) or 'not recorded (before PR #19)'}")
     return 0
 
