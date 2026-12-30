@@ -108,3 +108,15 @@ budget is the same as repair (1 + `max_repairs` Coder calls). The first solution
 suite (and the speed probe, with `--perf-probe`) is kept; if none passes, the one that passes the
 most tests. Rows record `resample_pick` (which attempt was kept); `repairs` counts the extra
 solutions. Repair stays the default and is unchanged.
+
+## Memory timing, readers and admission
+
+* `--memory-coder-only`: only the Coder reads lessons; the Tester sees none.
+* `--memory-at-repair`: nothing is shown at the first attempt; at each repair the Coder is shown
+  lessons retrieved for the problem together with the failing tests (rows: `repair_memory_ids`).
+* `capylab lesson-utility` + `--memory-admit FILE`: utility-gated admission. Each Coder lesson is
+  tried on the `--neighbors` (3) earlier problems most similar to it, its source problem first; the
+  Coder writes a first solution with and without the lesson (2 samples without), and the
+  statement's public examples decide pass or fail (no hidden tests). Utility = sum of (pass with)
+  minus (pass rate without); lessons with utility > 0 are admitted. `--memory-admit` keeps only
+  admitted Coder lessons (Tester lessons are untouched).

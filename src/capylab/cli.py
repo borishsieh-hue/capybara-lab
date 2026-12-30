@@ -69,6 +69,9 @@ def pilot(
     memory_at_repair: bool = typer.Option(
         False, help="Show lessons only at repairs, retrieved with the failing tests (Coder only)"
     ),
+    memory_admit: Path | None = typer.Option(
+        None, exists=True, dir_okay=False, help="lesson-utility report: keep admitted Coder lessons"
+    ),
     memory_kind: str | None = typer.Option(
         None, help="Condition C: lessons (default) or examples (from capylab build-examples)"
     ),
@@ -137,6 +140,7 @@ def pilot(
                         ("labels", str(memory_labels) if memory_labels else None),
                         ("tester_reads", False if memory_coder_only else None),
                         ("when", "repair" if memory_at_repair else None),
+                        ("admit", str(memory_admit) if memory_admit else None),
                     )
                     if value is not None
                 },
@@ -697,6 +701,62 @@ def translate_lessons(
         max_tokens=llm_cfg.max_tokens,
     )
     typer.echo(json.dumps(summary))
+
+
+@app.command("lesson-utility")
+def lesson_utility_cmd(
+    config: Path = typer.Option(..., exists=True, dir_okay=False, help="Paired YAML"),
+    memory_run: Path = typer.Option(..., file_okay=False, help="Run with run.db (stream)"),
+    memory_generation: int = typer.Option(..., min=0, help="Snapshot generation"),
+    window: str = typer.Option(..., help="Earlier problems START:END (YYYY-MM-DD:YYYY-MM-DD)"),
+    out: Path = typer.Option(..., dir_okay=False, help="New report JSON"),
+    llm: str | None = typer.Option(None, help="Model profile"),
+    neighbors: int = typer.Option(3, min=1, max=10, help="Earlier problems tried per lesson"),
+    workers: int = typer.Option(8, min=1, max=32, help="Parallel attempts"),
+    allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+) -> None:
+    """Utility-gated admission: try each Coder lesson on similar earlier problems."""
+    import yaml
+    from pydantic import ValidationError
+
+    from capylab.config import PairedConfig
+    from capylab.eval.utility import lesson_utility
+    from capylab.llm.base import LLMError, make_client
+    from capylab.sandbox import make_sandbox
+
+    try:
+        if out.exists():
+            raise ValueError(f"{out} exists; choose a new path")
+        data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+        if llm is not None:
+            from capylab.models import apply_profile, load_profile
+
+            data = apply_profile(data, load_profile(llm), with_rates=True)
+        cfg = PairedConfig.model_validate(data)
+        if cfg.llm.provider != "mock" and not allow_paid:
+            raise ValueError("Live inference requires --allow-paid")
+        start, _, end = window.partition(":")
+        if not cfg.source.startswith("livecodebench:") or not end:
+            raise ValueError("Needs a livecodebench source and --window START:END")
+        source = ":".join([*cfg.source.split(":")[:2], start, end])
+        report = lesson_utility(
+            cfg,
+            make_client(cfg.llm),
+            make_sandbox(cfg.sandbox),
+            memory_run=memory_run,
+            generation=memory_generation,
+            source=source,
+            out=out,
+            neighbors=neighbors,
+            workers=workers,
+        )
+    except (OSError, ValueError, ValidationError, LLMError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    n = len(report["lessons"])
+    typer.echo(
+        f"{len(report['admitted'])} of {n} Coder lessons admitted ({report['errors']} errors)"
+    )
 
 
 @app.command("build-examples")

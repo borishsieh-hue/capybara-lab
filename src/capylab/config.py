@@ -165,6 +165,9 @@ class PairedMemory(BaseModel):
     # before). repair: nothing is shown at first; at each repair the Coder is shown lessons
     # retrieved for the problem together with the failing tests (lessons only, Coder only)
     when: Literal["start", "repair"] = "start"
+    # utility-gated admission: a capylab lesson-utility report; Coder lessons it does not admit
+    # are dropped (other lessons are kept)
+    admit: str | None = None
 
 
 class PairedConfig(BaseModel):
