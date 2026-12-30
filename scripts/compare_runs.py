@@ -17,8 +17,22 @@ from pathlib import Path
 
 
 def rows(run: Path) -> dict[str, dict]:
+    """Completed rows by task. ``name=dir1,dir2`` joins runs on the same problems as attempts."""
+    text = str(run)
+    if "," in text or "=" in text:
+        dirs = text.split("=", 1)[-1].split(",")
+        out = {}
+        for i, d in enumerate(dirs):
+            for task, r in rows(Path(d)).items():
+                out[f"{task.split('#')[0]}#{i}"] = r
+        return out
     data = json.loads((run / "tasks.json").read_text(encoding="utf-8"))
     return {r["task"]: r for r in data if r.get("status") == "complete"}
+
+
+def label(run: Path) -> str:
+    text = str(run)
+    return text.split("=", 1)[0] if "=" in text else run.name
 
 
 def rates(run: Path) -> dict[str, tuple[float, float, int]]:
@@ -50,7 +64,7 @@ def sign_test(wins: int, losses: int) -> float:
 
 def sampled_report(runs: list[Path]) -> None:
     """Runs with several attempts per problem: success rates and per-problem comparison."""
-    tables = {r.name: rates(r) for r in runs}
+    tables = {label(r): rates(r) for r in runs}
     names = list(tables)
     ref = names[0]
     common = sorted(set.intersection(*(set(t) for t in tables.values())))
@@ -75,7 +89,7 @@ def sampled_report(runs: list[Path]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("runs", nargs="+", type=Path)
+    ap.add_argument("runs", nargs="+", type=Path, help="run dirs, or name=dir1,dir2,... joined")
     ap.add_argument("--lessons", type=Path, help="Run whose shown lessons to print on changes")
     ap.add_argument("--source", type=Path, help="Paired YAML, to print difficulty")
     args = ap.parse_args()
@@ -83,7 +97,7 @@ def main() -> None:
     if any(any("#" in t for t in rows(r)) for r in args.runs):
         sampled_report(args.runs)
         return
-    tables = {r.name: rows(r) for r in args.runs}
+    tables = {label(r): rows(r) for r in args.runs}
     names = list(tables)
     ref = names[0]
     tasks = sorted(set.intersection(*(set(t) for t in tables.values())))

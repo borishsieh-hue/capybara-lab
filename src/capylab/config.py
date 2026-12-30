@@ -171,6 +171,9 @@ class PairedConfig(BaseModel):
     # independent attempts per problem (seed + i), for per-problem success rates; rows are
     # named "<task>#<i>" when samples > 1
     samples: int = Field(1, ge=1, le=20)
+    # seed for the model's sampling when it should differ from `seed` (which also picks the
+    # problem subset): lets several runs on the same problems run in parallel
+    sample_seed: int | None = None
     # Where B's visible expected outputs come from. "tester": the Tester writes its own
     # reference and the sandbox runs it (main protocol, as in the generation loop).
     # "oracle": the benchmark's canonical solution (upper bound; the Tester never errs).

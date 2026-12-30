@@ -62,6 +62,9 @@ def pilot(
     samples: int | None = typer.Option(
         None, min=1, max=20, help="Independent attempts per problem (seed + i)"
     ),
+    seed: int | None = typer.Option(
+        None, help="Sampling seed (overrides the YAML; the problem subset stays the YAML's)"
+    ),
 ) -> None:
     """Fixed-problem baselines: Coder alone (A), Coder + Tester (B), and B + frozen memory (C)."""
     import subprocess
@@ -113,6 +116,10 @@ def pilot(
             if not isinstance(data, dict):
                 raise ValueError("Expected a YAML mapping")
             data["samples"] = samples
+        if seed is not None:
+            if not isinstance(data, dict):
+                raise ValueError("Expected a YAML mapping")
+            data["sample_seed"] = seed
         cfg = PairedConfig.model_validate(data)
         if dry_run:
             typer.echo(

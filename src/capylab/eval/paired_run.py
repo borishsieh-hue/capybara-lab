@@ -170,9 +170,10 @@ def run_paired(
             active = dict(task=p.task_id, status="pending", calls=[], wall_s=0, sandbox_s={})
             _save(checkpoint, [*rows, active])
             sample = index // n_problems
+            base = cfg.sample_seed if cfg.sample_seed is not None else cfg.seed
             run_cfg = cfg
-            if sample:  # a different sampling seed for each attempt
-                run_cfg = cfg.model_copy(update={"seed": (cfg.seed or 0) + sample})
+            if sample or base != cfg.seed:  # a different sampling seed for each attempt
+                run_cfg = cfg.model_copy(update={"seed": (base or 0) + sample})
             row = Pair(run_cfg, client, sandbox, trace, p, memory=memory).run()
             row["sample"] = sample
             row["trace_bytes"] = path.stat().st_size
