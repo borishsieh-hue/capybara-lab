@@ -44,7 +44,12 @@ class SandboxFailure(RuntimeError):
 
 
 def _inputs(
-    reply: dict, problem: HeldoutProblem, rejected: list[tuple[object, str]] | None = None
+    reply: dict,
+    problem: HeldoutProblem,
+    rejected: list[tuple[object, str]] | None = None,
+    *,
+    cap: int = 12,
+    max_chars: int = 1500,
 ) -> tuple[int, list[list]]:
     """Keep valid siblings of malformed cases. Check available public type hints.
 
@@ -64,12 +69,12 @@ def _inputs(
     except (StopIteration, SyntaxError):
         fn = None
     inputs = []
-    for item in proposed[12:]:
+    for item in proposed[cap:]:
         drop((item, "over_limit"))
-    for item in proposed[:12]:
+    for item in proposed[:cap]:
         try:
             args = AttackTests(inputs=[item]).inputs[0]
-            if len(json.dumps(args, allow_nan=False)) > 1500:
+            if len(json.dumps(args, allow_nan=False)) > max_chars:
                 drop((item, "too_large"))
                 continue
         except ValueError:
@@ -200,6 +205,7 @@ class Pair:
     memory: FrozenMemory | None = None  # condition C; None is condition B
     _lessons: dict[str, str] | None = None  # rendered lessons per role
     unicode_repairs: int = 0  # executions whose look-alike punctuation was repaired
+    probe_args: list | None = None  # perf_probe: the maximum-size input, if the Tester gave one
     # What the agents could see, kept for memory building (capylab.eval.memory_stream)
     first_report: JudgeReport | None = None
     visible_inputs: list[list] = field(default_factory=list)
@@ -394,10 +400,18 @@ class Pair:
     def suite(self, row: dict) -> tuple[list[list], ExecResult]:
         """The Tester's visible suite and the expected outputs B is shown."""
         p = self.problem
-        reply = self.ask("tester")
+        stress = self.cfg.stress and self.tester_reference
+        if stress:
+            reply = self.ask("tester", kind="stress_probe" if self.cfg.perf_probe else "stress")
+        else:
+            reply = self.ask("tester")
         rejected: list[tuple[object, str]] = []
         generated, inputs = _inputs(reply, p, rejected)
-        row.update(generated=generated)
+        if stress:
+            inputs = self.stress_inputs(reply, inputs, row)
+            if self.cfg.perf_probe:
+                self.probe_args = self.probe_input(reply, row)
+        row.update(generated=generated + row.get("stress_generated", 0))
         for reason, n in Counter(r for _, r in rejected).items():
             row[f"rejected_{reason}"] = n
         if not self.tester_reference:
@@ -482,6 +496,67 @@ class Pair:
             self.score_expected(row, inputs, ref)
         return inputs, ref
 
+    def stress_inputs(self, reply: dict, inputs: list[list], row: dict) -> list[list]:
+        """Add the inputs the Tester's random generator produces (differential testing)."""
+        code = reply.get("generator")
+        if not isinstance(code, str) or "def gen" not in code:
+            row["stress_generator"] = "missing"
+            return inputs
+        n = self.cfg.stress_inputs
+        result = self.execute("stress_generator", code, [[seed] for seed in range(n)], "gen")
+        if not result.usable:
+            row["stress_generator"] = "failed"
+            return inputs
+        made = [r.value for r in result.results if r.ok]
+        rejected: list[tuple[object, str]] = []
+        _, valid = _inputs({"inputs": made}, self.problem, rejected, cap=n, max_chars=3000)
+        fresh = [a for a in valid if a not in inputs]
+        row.update(stress_generator="ok", stress_generated=len(made), stress_kept=len(fresh))
+        self.trace.event("stress_inputs", generated=len(made), kept=len(fresh))
+        return inputs + fresh
+
+    def probe_input(self, reply: dict, row: dict) -> list | None:
+        """One maximum-size input from the Tester's big(), for the speed check."""
+        code = reply.get("big")
+        if not isinstance(code, str) or "def big" not in code:
+            row["probe"] = "missing"
+            return None
+        result = self.execute("probe_generator", code, [[]], "big")
+        if not result.usable or not result.results or not result.results[0].ok:
+            row["probe"] = "failed"
+            return None
+        args = result.results[0].value
+        if not isinstance(args, list):
+            row["probe"] = "malformed"
+            return None
+        row["probe"] = "ok"
+        row["probe_chars"] = len(json.dumps(args, default=str))
+        return args
+
+    def probe_failure(self, code: str, row: dict) -> str | None:
+        """None if the solution finishes on the maximum-size input, else feedback text."""
+        if self.probe_args is None:
+            return None
+        result = self.execute("probe", code, [self.probe_args])
+        row["probe_runs"] = row.get("probe_runs", 0) + 1
+        if result.usable and result.results and result.results[0].ok:
+            return None
+        error = result.load_error or result.fatal_error
+        if not error and result.results:
+            error = result.results[0].error
+        row["probe_failures"] = row.get("probe_failures", 0) + 1
+        self.trace.event("probe_failed", error=str(error)[:200])
+        if error == "timeout" or "timeout" in str(error):
+            return (
+                "Your code passes the small tests but is TOO SLOW: on an input at the maximum "
+                "sizes allowed by the constraints it did not finish within the time limit. Use a "
+                "more efficient algorithm (check the constraints and the complexity)."
+            )
+        return (
+            "Your code passes the small tests but fails on an input at the maximum sizes allowed "
+            f"by the constraints: {str(error)[:300]}"
+        )
+
     def interact(self, row: dict) -> None:
         """The only stopping signal here is from the fixed, generated suite."""
         with self.timed("initial"):
@@ -511,16 +586,21 @@ class Pair:
                 code=row["terminal"],
                 outcomes=report.model_dump()["outcomes"],
             )
+            feedback = None
             if report.all_passed:
-                row["stop"] = "visible_success"
-                return
+                feedback = self.probe_failure(row["terminal"], row) if self.cfg.perf_probe else None
+                if feedback is None:
+                    row["stop"] = "visible_success"
+                    return
             row["detected"] = True
             if row["repairs"] >= self.cfg.max_repairs:
                 row["stop"] = "repair_limit"
                 return
             with self.timed("repair"):
                 reply = self.ask(
-                    "repair", previous=row["terminal"], feedback=failure_feedback(report)[:3000]
+                    "repair",
+                    previous=row["terminal"],
+                    feedback=(feedback or failure_feedback(report))[:3000],
                 )
                 row.update(terminal=_solution(reply), repairs=row["repairs"] + 1)
 

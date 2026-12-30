@@ -177,6 +177,14 @@ class PairedConfig(BaseModel):
     # independent attempts per problem (seed + i), for per-problem success rates; rows are
     # named "<task>#<i>" when samples > 1
     samples: int = Field(1, ge=1, le=20)
+    # Decorrelated checks (expected_from: tester). stress: the Tester writes a brute-force
+    # reference and a random small-input generator; `stress_inputs` generated inputs are added to
+    # its hand-picked ones (differential testing, as in ALGO). perf_probe: the Tester also writes
+    # one maximum-size input; a solution that passes the tests must finish on it within the time
+    # limit, or the Coder is told it is too slow (no expected output is needed).
+    stress: bool = False
+    stress_inputs: int = Field(40, ge=1, le=200)
+    perf_probe: bool = False
     # seed for the model's sampling when it should differ from `seed` (which also picks the
     # problem subset): lets several runs on the same problems run in parallel
     sample_seed: int | None = None

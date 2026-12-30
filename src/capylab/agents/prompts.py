@@ -557,6 +557,27 @@ Write replacement inputs that the problem statement allows: the right number of 
 arguments with the right types, small, and handled by a correct implementation.
 Give up to 8 positional argument lists.{fmt}
 JSON shape: {{"inputs": [[...], [...]]}}"""
+    if role == "tester" and with_reference and kind in ("stress", "stress_probe"):
+        probe = (
+            f'\n- "big": Python source defining big() that returns ONE positional argument list '
+            f"for {entry} at the MAXIMUM sizes the constraints allow (largest N, longest strings, "
+            "largest values). It is only run to check speed, so it needs no answer."
+            if kind == "stress_probe"
+            else ""
+        )
+        shape_big = ', "big": "def big(): ..."' if kind == "stress_probe" else ""
+        return f"""You are testing implementations of {entry} by differential testing.
+{public}
+Write:
+- "reference": a BRUTE-FORCE implementation of {entry}: try every possibility exhaustively,
+  ignore efficiency entirely, and make it as simple and obviously correct as possible. It only
+  needs to work on SMALL inputs. Use only the Python standard library.
+- "generator": Python source defining gen(seed) that returns ONE random valid positional
+  argument list for {entry}, using random.Random(seed). Keep every size SMALL (for example
+  N <= 8, values <= 10, short strings) so the brute force finishes instantly, but vary the
+  shapes: include duplicates, extremes of the small range and degenerate cases.
+- "inputs": up to 12 hand-picked small edge cases.{probe}{fmt}
+JSON shape: {{"reference": "...", "generator": "def gen(seed): ...", "inputs": [[...], [...]]{shape_big}}}"""
     if role == "tester" and with_reference:
         return f"""Write test INPUTS that would expose bugs in implementations of {entry}.
 Also write your own REFERENCE implementation of {entry}: its outputs on your inputs are the

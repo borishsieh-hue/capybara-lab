@@ -89,3 +89,13 @@ capylab pilot --config configs/paired_livecodebench40.yaml --llm gpt-oss-20b \
 ```
 
 `build-examples` prints how many stored solutions fail the hidden tests (analysis only).
+
+## Decorrelated checks (`--stress`, `--perf-probe`)
+
+The Coder and the Tester are the same model, so the Tester's tests tend to miss the Coder's
+mistakes (both overlook the same cases). `--stress` asks the Tester for a brute-force reference
+and a random small-input generator, and adds `stress_inputs` (default 40) generated inputs to its
+hand-picked ones: differential testing, as in ALGO. `--perf-probe` also asks for one input at the
+maximum sizes; a solution that passes the tests must finish on it within the time limit, or the
+Coder gets a "too slow" repair turn (no expected output is needed). Rows record
+`stress_generated`, `stress_kept`, `probe`, `probe_failures`.

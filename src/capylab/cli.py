@@ -73,6 +73,13 @@ def pilot(
     seed: int | None = typer.Option(
         None, help="Sampling seed (overrides the YAML; the problem subset stays the YAML's)"
     ),
+    stress: bool = typer.Option(
+        False, help="Tester: brute-force reference + random small inputs (differential testing)"
+    ),
+    stress_inputs: int | None = typer.Option(None, min=1, max=200, help="Random inputs (40)"),
+    perf_probe: bool = typer.Option(
+        False, help="Tester: one maximum-size input; passing solutions must finish on it"
+    ),
 ) -> None:
     """Fixed-problem baselines: Coder alone (A), Coder + Tester (B), and B + frozen memory (C)."""
     import subprocess
@@ -131,6 +138,13 @@ def pilot(
             if not isinstance(data, dict):
                 raise ValueError("Expected a YAML mapping")
             data["sample_seed"] = seed
+        if stress or perf_probe or stress_inputs is not None:
+            if not isinstance(data, dict):
+                raise ValueError("Expected a YAML mapping")
+            data["stress"] = stress or perf_probe or bool(data.get("stress"))
+            data["perf_probe"] = perf_probe or bool(data.get("perf_probe"))
+            if stress_inputs is not None:
+                data["stress_inputs"] = stress_inputs
         cfg = PairedConfig.model_validate(data)
         if dry_run:
             typer.echo(
