@@ -245,8 +245,9 @@ class Pair:
         ]
         return self.call(role, messages)
 
-    def pick_lessons(self, candidates: dict[str, list]) -> dict[str, list]:
+    def pick_lessons(self, candidates: dict[str, list], statement: str | None = None) -> dict:
         """rerank: llm. The model picks k lessons from each pool's candidates (one call each)."""
+        statement = statement or self.problem.prompt
         k, picked, done = self.memory.k, {}, {}
         for role, cands in candidates.items():
             key = tuple(x.id for x in cands)
@@ -256,7 +257,7 @@ class Pair:
                 picked[role] = done[key]
             else:
                 try:
-                    obj = self.call("pick", pick_messages(self.problem.prompt, cands, k))
+                    obj = self.call("pick", pick_messages(statement, cands, k))
                 except LLMError as exc:
                     if exc.category == "model_mismatch":
                         raise
@@ -604,12 +605,22 @@ class Pair:
                 row["stop"] = "repair_limit"
                 return
             with self.timed("repair"):
-                reply = self.ask(
-                    "repair",
-                    previous=row["terminal"],
-                    feedback=(feedback or failure_feedback(report))[:3000],
-                )
+                text = (feedback or failure_feedback(report))[:3000]
+                if self.memory is not None and getattr(self.memory, "when", "start") == "repair":
+                    self.repair_lessons(text, row)
+                reply = self.ask("repair", previous=row["terminal"], feedback=text)
                 row.update(terminal=_solution(reply), repairs=row["repairs"] + 1)
+
+    def repair_lessons(self, feedback: str, row: dict) -> None:
+        """memory.when: repair. Lessons for this problem and its failing tests (Coder only)."""
+        query = f"{self.problem.prompt}\n\nThe current solution fails these tests:\n{feedback}"
+        lessons = self.memory.for_problem(self.problem.task_id, query, "coder")
+        if self.memory.rerank == "llm" and self.memory.mode == "relevant":
+            lessons = self.pick_lessons({"coder": lessons}, statement=query)["coder"]
+        self._lessons = {"coder": self.memory.render(lessons)}
+        ids = [x.id for x in lessons]
+        row.setdefault("repair_memory_ids", []).append(ids)
+        self.trace.event("repair_memory", lessons=ids)
 
     def resample(self, row: dict, inputs: list[list], ref) -> None:
         """strategy: resample. Fresh solutions instead of repairs; keep the first that passes."""
@@ -655,7 +666,10 @@ class Pair:
         )
         self.trace.bind(task=p.task_id)
         snapshot = EMPTY_MEMORY
-        if self.memory is not None:
+        at_repair = self.memory is not None and getattr(self.memory, "when", "start") == "repair"
+        if at_repair:
+            snapshot = dict(EMPTY_MEMORY, retrieval=True, mode=self.memory.mode, when="repair")
+        if self.memory is not None and not at_repair:
             query = p.prompt
             if self.memory.query == "summary" and self.memory.mode == "relevant":
                 try:

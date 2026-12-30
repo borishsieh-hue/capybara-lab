@@ -59,6 +59,7 @@ class FrozenMemory:
     pools: str = "shared"  # shared | by_role
     query: str = "statement"  # statement | summary (a model-written summary picks lessons)
     oracle: dict[str, set[str]] | None = None  # mode oracle: task -> relevant lesson ids
+    when: str = "start"  # start | repair (lessons shown to the Coder at each repair only)
 
     @classmethod
     def from_config(cls, cfg: PairedMemory, seed: int | None) -> FrozenMemory:
@@ -70,9 +71,15 @@ class FrozenMemory:
 
             marks = json.loads(Path(cfg.labels).read_text(encoding="utf-8"))["labels"]
             oracle = {t: {i for i, v in row.items() if v} for t, row in marks.items()}
+        lessons = load_snapshot(cfg.run, cfg.generation)
+        if cfg.admit:
+            from capylab.eval.utility import load_admitted
+
+            keep = load_admitted(cfg.admit)
+            lessons = [x for x in lessons if x.author != "coder" or x.id in keep]
         return cls(
             oracle=oracle,
-            lessons=load_snapshot(cfg.run, cfg.generation),
+            lessons=lessons,
             mode=cfg.mode,
             k=cfg.k,
             tester_reads=cfg.tester_reads,
@@ -82,6 +89,7 @@ class FrozenMemory:
             candidates=cfg.candidates,
             pools=cfg.pools,
             query=cfg.query,
+            when=cfg.when,
         )
 
     def for_problem(

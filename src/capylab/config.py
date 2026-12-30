@@ -161,6 +161,13 @@ class PairedMemory(BaseModel):
     # lessons: one-line lessons from run.db; examples: solved earlier problems with their code
     # (examples.json from capylab build-examples), shown to the Coder only
     kind: Literal["lessons", "examples"] = "lessons"
+    # start: lessons are retrieved once for the problem and shown from the first attempt (as
+    # before). repair: nothing is shown at first; at each repair the Coder is shown lessons
+    # retrieved for the problem together with the failing tests (lessons only, Coder only)
+    when: Literal["start", "repair"] = "start"
+    # utility-gated admission: a capylab lesson-utility report; Coder lessons it does not admit
+    # are dropped (other lessons are kept)
+    admit: str | None = None
 
 
 class PairedConfig(BaseModel):
