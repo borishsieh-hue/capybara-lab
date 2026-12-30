@@ -57,6 +57,7 @@ class FrozenMemory:
     rerank: str = "none"
     candidates: int = 10
     pools: str = "shared"  # shared | by_role
+    query: str = "statement"  # statement | summary (a model-written summary picks lessons)
 
     @classmethod
     def from_config(cls, cfg: PairedMemory, seed: int | None) -> FrozenMemory:
@@ -70,6 +71,7 @@ class FrozenMemory:
             rerank=cfg.rerank,
             candidates=cfg.candidates,
             pools=cfg.pools,
+            query=cfg.query,
         )
 
     def for_problem(self, task_id: str, query: str, role: str | None = None) -> list[Lesson]:
@@ -121,4 +123,5 @@ class FrozenMemory:
             rerank=self.rerank,
             candidates=self.candidates,
             pools=self.pools,
+            query=self.query,
         )

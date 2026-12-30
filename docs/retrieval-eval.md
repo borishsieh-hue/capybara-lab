@@ -9,9 +9,13 @@
 | candidates | 10 (default) | how many of the embedder's lessons are re-ranked |
 | pools | `shared` (default), `by_role` | one retrieval for both roles, or each role retrieves from its own lessons only |
 | k | 4 (default) | lessons shown per role |
+| query | `statement` (default), `summary` | retrieve with the problem statement, or with a 2-3 sentence model-written summary of the technique, format and pitfalls (one extra call per problem; agents never see it) |
 
-`pilot`: `--memory-embedder`, `--memory-rerank`, `--memory-candidates`, `--memory-pools`.
-`stream`: `--embedder`, `--rerank`, `--candidates`, `--pools`.
+`pilot`: `--memory-embedder`, `--memory-rerank`, `--memory-candidates`, `--memory-pools`,
+`--memory-query`. `stream`: `--embedder`, `--rerank`, `--candidates`, `--pools`, `--query`.
+
+Why `summary`: LiveCodeBench statements are long and often open with a story. MiniLM reads only
+about the first 256 tokens, so it mostly sees the story; word matching is diluted by story words.
 
 MiniLM needs `uv pip install torch --index-url https://download.pytorch.org/whl/cpu &&
 uv pip install -e ".[embeddings]"`.
@@ -37,12 +41,24 @@ uv pip install -e ".[embeddings]"`.
      --config configs/paired_livecodebench40.yaml --memory-run runs/stream-jan --memory-generation 51
    ```
 
+   To include summary-query methods, write the summaries once (about one call per problem) and
+   pass them:
+
+   ```bash
+   capylab query-summaries --config configs/paired_livecodebench40.yaml --llm gpt-oss-20b \
+     --out runs/queries-test40.json --allow-paid
+   capylab retrieval-eval ... --queries runs/queries-test40.json
+   ```
+
 | Measure | Meaning |
 | --- | --- |
 | coverage | problems with at least one relevant lesson in memory (best possible; low = memory lacks content) |
 | hit@k | problems where at least one shown lesson is relevant |
 | precision@k | share of shown lessons that are relevant |
 | recall@k | share of a problem's relevant lessons that were shown |
+
+Per-role pools show k lessons to each role (up to 2k in all): compare them with shared pools by
+precision, not by hit or recall.
 
 Labels come from one LLM and are not checked by people; use them to compare methods on the same
 labels, not as absolute truth.

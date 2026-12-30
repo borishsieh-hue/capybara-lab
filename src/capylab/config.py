@@ -121,6 +121,9 @@ class StreamConfig(BaseModel):
     rerank: Literal["none", "bm25", "rrf"] = "none"
     candidates: int = Field(default=10, ge=1, le=50)
     pools: Literal["shared", "by_role"] = "shared"
+    # what lessons are retrieved with: the statement, or a short model-written summary of the
+    # technique and pitfalls (one extra call per problem; the agents never see it)
+    query: Literal["statement", "summary"] = "statement"
     success_min_tests: int = Field(default=3, ge=1, le=50)
     reflect_on_success: bool = True
     reflect_on_rejected: bool = True
@@ -145,6 +148,7 @@ class PairedMemory(BaseModel):
     # shared: one retrieval over all lessons for both roles; by_role: each role retrieves
     # from its own lessons only (Coder reads Coder lessons, Tester reads Tester lessons)
     pools: Literal["shared", "by_role"] = "shared"
+    query: Literal["statement", "summary"] = "statement"  # summary: one extra call per problem
 
 
 class PairedConfig(BaseModel):

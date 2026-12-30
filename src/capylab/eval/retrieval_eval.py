@@ -99,21 +99,25 @@ class Method:
     rerank: str = "none"
     candidates: int = 10
     pools: str = "shared"
+    query: str = "statement"  # statement | summary (needs summaries from query-summaries)
 
+
+MINILM = "sentence-transformers:all-MiniLM-L6-v2"
+SUMMARY = [
+    Method("word match, summary query", "hashing", query="summary"),
+    Method("MiniLM, summary query", MINILM, query="summary"),
+    Method("MiniLM + fused re-rank, summary query", MINILM, "rrf", query="summary"),
+    Method("word match, per-role, summary query", "hashing", pools="by_role", query="summary"),
+]
 
 STANDARD = [
     Method("word match (hashing)", "hashing"),
-    Method("meaning (MiniLM)", "sentence-transformers:all-MiniLM-L6-v2"),
-    Method("MiniLM top 10, BM25 re-rank", "sentence-transformers:all-MiniLM-L6-v2", "bm25"),
-    Method("MiniLM top 10, fused re-rank", "sentence-transformers:all-MiniLM-L6-v2", "rrf"),
+    Method("meaning (MiniLM)", MINILM),
+    Method("MiniLM top 10, BM25 re-rank", MINILM, "bm25"),
+    Method("MiniLM top 10, fused re-rank", MINILM, "rrf"),
     Method("word match, per-role pools", "hashing", pools="by_role"),
-    Method("MiniLM, per-role pools", "sentence-transformers:all-MiniLM-L6-v2", pools="by_role"),
-    Method(
-        "MiniLM + fused re-rank, per-role pools",
-        "sentence-transformers:all-MiniLM-L6-v2",
-        "rrf",
-        pools="by_role",
-    ),
+    Method("MiniLM, per-role pools", MINILM, pools="by_role"),
+    Method("MiniLM + fused re-rank, per-role pools", MINILM, "rrf", pools="by_role"),
 ]
 
 
@@ -126,7 +130,10 @@ def evaluate(
     k: int = 4,
     seed: int | None = None,
     embedders: dict[str, Any] | None = None,
+    queries: dict[str, str] | None = None,
 ) -> dict:
+    if method.query == "summary" and not queries:
+        raise ValueError("summary query needs --queries from capylab query-summaries")
     cache = embedders if embedders is not None else {}
     if method.embedder not in cache:
         cache[method.embedder] = make_embedder(method.embedder)
@@ -148,7 +155,8 @@ def evaluate(
             marks = labels.get(p.task_id)
             if marks is None:
                 continue
-            shown_by_role = memory.for_roles(p.task_id, p.prompt)
+            query = (queries or {}).get(p.task_id) if method.query == "summary" else None
+            shown_by_role = memory.for_roles(p.task_id, query or p.prompt)
             if role == "both":
                 shown = list(dict.fromkeys(x.id for ls in shown_by_role.values() for x in ls))
                 pool = (
@@ -190,19 +198,61 @@ def compare(
     *,
     k: int = 4,
     seed: int | None = None,
+    queries: dict[str, str] | None = None,
 ) -> list[dict]:
     """Evaluate several methods; ones whose embedder cannot load are reported as skipped."""
     out, cache = [], {}
-    for method in methods or STANDARD:
+    chosen = methods or (STANDARD + SUMMARY if queries else STANDARD)
+    for method in chosen:
         try:
-            out.append(evaluate(problems, lessons, labels, method, k=k, seed=seed, embedders=cache))
+            out.append(
+                evaluate(
+                    problems,
+                    lessons,
+                    labels,
+                    method,
+                    k=k,
+                    seed=seed,
+                    embedders=cache,
+                    queries=queries,
+                )
+            )
         except ValueError as exc:
             out.append(dict(method=asdict(method), k=k, skipped=str(exc).split("\n")[0]))
     return out
 
 
+def summarize_queries(
+    problems: list[HeldoutProblem],
+    client: LLMClient,
+    *,
+    temperature: float = 0.7,
+    max_tokens: int | None = None,
+    seed: int | None = None,
+) -> dict[str, str]:
+    """The retrieval summary per problem (same prompt as condition C with query: summary)."""
+    from capylab.memory.query import parse_query, query_messages
+
+    out = {}
+    for p in problems:
+        options: dict[str, Any] = dict(temperature=temperature, seed=seed)
+        if max_tokens:
+            options["max_tokens"] = max_tokens
+        try:
+            q = parse_query(client.complete(query_messages(p.prompt), **options).text)
+        except LLMError:
+            q = None
+        if q:
+            out[p.task_id] = q
+    return out
+
+
 def table(results: list[dict]) -> str:
-    """Plain-text table for the terminal: one row per method, both roles together."""
+    """Plain-text table for the terminal: one row per method, both roles together.
+
+    Per-role pools show k lessons to each role (up to 2k in all), so compare them with shared
+    pools by precision, not by hit or recall.
+    """
     head = f"{'method':42} {'coverage':>8} {'hit@k':>6} {'precision@k':>11} {'recall@k':>8}"
     lines = [head, "-" * len(head)]
     for r in results:

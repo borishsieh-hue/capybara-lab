@@ -56,6 +56,9 @@ def pilot(
     memory_pools: str | None = typer.Option(
         None, help="Condition C: shared (default) or by_role (each role reads its own lessons)"
     ),
+    memory_query: str | None = typer.Option(
+        None, help="Condition C: retrieve with the statement (default) or a model summary"
+    ),
 ) -> None:
     """Fixed-problem baselines: Coder alone (A), Coder + Tester (B), and B + frozen memory (C)."""
     import subprocess
@@ -98,6 +101,7 @@ def pilot(
                         ("rerank", memory_rerank),
                         ("candidates", memory_candidates),
                         ("pools", memory_pools),
+                        ("query", memory_query),
                     )
                     if value is not None
                 },
@@ -369,6 +373,7 @@ def stream(
     rerank: str | None = typer.Option(None, help="Retrieval re-ranking: none, bm25 or rrf"),
     candidates: int | None = typer.Option(None, min=1, max=50, help="Candidates to re-rank"),
     pools: str | None = typer.Option(None, help="shared (default) or by_role"),
+    query: str | None = typer.Option(None, help="Retrieve with statement (default) or summary"),
 ) -> None:
     """Build memory by solving problems oldest first (docs/memory-stream.md)."""
     import yaml
@@ -401,6 +406,7 @@ def stream(
             "rerank": rerank,
             "candidates": candidates,
             "pools": pools,
+            "query": query,
         }
         data["stream"] = {
             **(data.get("stream") or {}),
@@ -488,6 +494,53 @@ def relevance_label(
     typer.echo(json.dumps(dict(problems=len(labels), lessons=len(lessons), relevant_marks=marked)))
 
 
+@app.command("query-summaries")
+def query_summaries(
+    config: Path = typer.Option(..., exists=True, dir_okay=False, help="Paired YAML (problems)"),
+    out: Path = typer.Option(..., help="Summaries JSON to write"),
+    llm: str | None = typer.Option(None, help="Model profile (configs/models)"),
+    allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+    mock: bool = typer.Option(False, help="Offline simulator"),
+) -> None:
+    """Write the retrieval summary of each problem, for retrieval-eval --queries."""
+    import yaml
+    from pydantic import ValidationError
+
+    from capylab.config import PairedConfig
+    from capylab.eval.heldout import load_heldout
+    from capylab.eval.retrieval_eval import summarize_queries
+    from capylab.llm.base import make_client
+
+    try:
+        data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+        if llm is not None:
+            from capylab.models import apply_profile, load_profile
+
+            data = apply_profile(data, load_profile(llm), with_rates=True)
+        if mock:
+            data["llm"] = {"provider": "mock"}
+        cfg = PairedConfig.model_validate(data)
+        if cfg.llm.provider != "mock" and not allow_paid:
+            raise ValueError("Live inference requires --allow-paid")
+        if out.exists():
+            raise ValueError(f"{out} exists: choose another --out")
+        problems = load_heldout(
+            cfg.source, limit=cfg.limit, seed=cfg.seed, max_inputs=cfg.max_inputs
+        )
+    except (yaml.YAMLError, ValidationError, ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    queries = summarize_queries(
+        problems,
+        make_client(cfg.llm),
+        temperature=cfg.llm.temperature,
+        max_tokens=cfg.llm.max_tokens,
+        seed=cfg.seed,
+    )
+    meta = dict(source=cfg.source, limit=cfg.limit, seed=cfg.seed, model=cfg.llm.model)
+    out.write_text(json.dumps(dict(meta=meta, queries=queries), indent=1), encoding="utf-8")
+    typer.echo(json.dumps(dict(problems=len(problems), summaries=len(queries))))
+
+
 @app.command("retrieval-eval")
 def retrieval_eval(
     labels: Path = typer.Option(..., exists=True, dir_okay=False, help="From relevance-label"),
@@ -496,6 +549,9 @@ def retrieval_eval(
     memory_generation: int = typer.Option(..., min=0, help="Same generation"),
     k: int = typer.Option(4, min=1, max=20, help="Lessons shown per role"),
     out: Path | None = typer.Option(None, help="Also write the results as JSON"),
+    queries: Path | None = typer.Option(
+        None, exists=True, dir_okay=False, help="From query-summaries: adds summary-query rows"
+    ),
 ) -> None:
     """Compare retrieval methods against the labels, offline (docs/retrieval-eval.md)."""
     from pydantic import ValidationError
@@ -514,7 +570,10 @@ def retrieval_eval(
             raise ValueError(f"{len(missing)} lessons have no labels: label this memory again")
     except (ValidationError, ValueError, FileNotFoundError) as exc:
         raise typer.BadParameter(str(exc)) from exc
-    results = compare(problems, lessons, marks, k=k, seed=cfg.seed)
+    summaries = None
+    if queries is not None:
+        summaries = json.loads(queries.read_text(encoding="utf-8"))["queries"]
+    results = compare(problems, lessons, marks, k=k, seed=cfg.seed, queries=summaries)
     typer.echo(table(results))
     if out is not None:
         out.write_text(json.dumps(results, indent=2), encoding="utf-8")

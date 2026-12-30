@@ -20,6 +20,7 @@ from capylab.eval.text_output import TEXT_HELPERS, normalize_text
 from capylab.judge import compare_results, failure_feedback, values_equal
 from capylab.llm.base import LLMClient, LLMError, Message
 from capylab.llm.structured import extract_json
+from capylab.memory.query import query_messages
 from capylab.sandbox.base import CallResult, ExecResult, Sandbox
 from capylab.schemas import AttackTests, CoderSolution, JudgeReport
 from capylab.tracing import Tracer
@@ -216,7 +217,7 @@ class Pair:
 
     def ask(self, role: str, **context: str) -> dict:
         """One generation per request, including malformed or truncated replies."""
-        p, llm = self.problem, self.cfg.llm
+        p = self.problem
         sees_memory = self.memory is not None and (role != "tester" or self.memory.tester_reads)
         role_key = "tester" if role.startswith("tester") else "coder"
         prompt = prompts.paired_prompt(
@@ -232,6 +233,11 @@ class Pair:
             Message("system", f"{prompts.UNTRUSTED_RULE} {prompts.JSON_RULE}"),
             Message("user", prompt),
         ]
+        return self.call(role, messages)
+
+    def call(self, role: str, messages: list[Message]) -> dict:
+        """Send one request, trace and meter it; the parsed JSON object, or {}."""
+        llm = self.cfg.llm
         options = dict(temperature=llm.temperature, max_tokens=llm.max_tokens, seed=self.cfg.seed)
         call = dict(
             role=role,
@@ -489,7 +495,18 @@ class Pair:
         self.trace.bind(task=p.task_id)
         snapshot = EMPTY_MEMORY
         if self.memory is not None:
-            by_role = self.memory.for_roles(p.task_id, p.prompt)
+            query = p.prompt
+            if self.memory.query == "summary" and self.memory.mode == "relevant":
+                try:
+                    obj = self.call("query", query_messages(p.prompt))
+                except LLMError as exc:
+                    if exc.category == "model_mismatch":
+                        raise
+                    obj = {}
+                summary = obj.get("query") if isinstance(obj.get("query"), str) else None
+                query = summary.strip() if summary and summary.strip() else p.prompt
+                row["memory_query"] = query
+            by_role = self.memory.for_roles(p.task_id, query)
             self._lessons = {r: self.memory.render(ls) for r, ls in by_role.items()}
             ids = [lesson.id for ls in by_role.values() for lesson in ls]
             row["memory_ids"] = list(dict.fromkeys(ids))

@@ -159,3 +159,44 @@ def test_evaluate_scores_shown_lessons_against_the_labels(tmp_path):
     save_labels(tmp_path / "l.json", LABELS, dict(memory_run="r"))
     assert load_labels(tmp_path / "l.json") == (LABELS, {"memory_run": "r"})
     json.dumps(out)
+
+
+def test_summary_query_picks_lessons_and_is_not_shown_to_agents(tmp_path, sandbox):
+    from capylab.memory.query import parse_query
+
+    assert parse_query('{"query": " prefix sums "}') == "prefix sums"
+    assert parse_query("no json") is None
+    doubling = L(8, "Double the value by adding it to itself.", skill="arith")
+    other = L(9, "Merge sorted intervals by start time.", skill="intervals")
+    memory = FrozenMemory([other, doubling], k=1, seed=1, query="summary")
+    script = Script(
+        {"query": "double value adding itself arithmetic"},
+        {"code": GOOD},
+        {"reference": GOOD, "inputs": [[1], [3]]},
+    )
+    trace = Tracer(tmp_path / "t.jsonl", "r")
+    row = Pair(CFG, script, sandbox, trace, PROBLEM, memory=memory).run()
+    query_prompt, coder_prompt, _ = script.seen
+    assert "Do not solve it" in query_prompt and PROBLEM.prompt in query_prompt
+    assert row["memory_ids"] == ["L8"] and row["memory_query"].startswith("double value")
+    assert "arithmetic" not in coder_prompt and doubling.text in coder_prompt
+    assert row["calls"][0]["role"] == "query"
+
+
+def test_summary_query_falls_back_to_the_statement_on_a_bad_reply(tmp_path, sandbox):
+    memory = FrozenMemory([L(8, "Double x.", skill="arith")], k=1, seed=1, query="summary")
+    script = Script("not json", {"code": GOOD}, {"reference": GOOD, "inputs": [[1], [3]]})
+    row = Pair(
+        CFG, script, sandbox, Tracer(tmp_path / "t.jsonl", "r"), PROBLEM, memory=memory
+    ).run()
+    assert row["memory_query"] == PROBLEM.prompt and row["memory_ids"] == ["L8"]
+
+
+def test_retrieval_eval_uses_summaries_when_given():
+    queries = {"a": "merge intervals sorted start", "b": "prefix sum range queries"}
+    with pytest.raises(ValueError, match="summary query"):
+        evaluate(PROBLEMS, LESSONS, LABELS, Method("s", query="summary"))
+    result = evaluate(PROBLEMS, LESSONS, LABELS, Method("s", query="summary"), k=1, queries=queries)
+    assert result["both"]["hit_at_k"] == pytest.approx(2 / 3, abs=1e-3)
+    names = [r["method"]["name"] for r in compare(PROBLEMS, LESSONS, LABELS, queries=queries)]
+    assert "word match, summary query" in names

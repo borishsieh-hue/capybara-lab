@@ -220,6 +220,7 @@ class StreamBuilder:
             rerank=st.rerank,
             candidates=st.candidates,
             pools=st.pools,
+            query=st.query,
         )
         self.trace.bind(task=problem.task_id)
         start = time.monotonic()
