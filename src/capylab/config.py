@@ -103,6 +103,39 @@ class SandboxConfig(BaseModel):
     max_output_bytes: int = 200_000
 
 
+class StreamConfig(BaseModel):
+    """Build memory by solving benchmark problems in date order (capylab stream).
+
+    Each problem runs the paired protocol with the lessons written so far, then both roles
+    reflect on what they could see. ``judge`` decides whether a problem counts as solved for
+    writing lessons: ``tester`` uses the Tester's visible tests (no ground truth, as in
+    ReasoningBank); ``hidden`` uses the benchmark's hidden tests (an upper bound, not available
+    in real use). Hidden results are always recorded for analysis, never shown to the agents.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    judge: Literal["tester", "hidden"] = "tester"
+    k: int = Field(default=4, ge=1, le=20)
+    tester_reads: bool = True
+    embedder: str = "hashing"
+    rerank: Literal["none", "bm25", "rrf", "llm"] = "none"
+    candidates: int = Field(default=10, ge=1, le=500)
+    pools: Literal["shared", "by_role"] = "shared"
+    # what lessons are retrieved with: the statement, or a short model-written summary of the
+    # technique and pitfalls (one extra call per problem; the agents never see it)
+    query: Literal["statement", "summary"] = "statement"
+    success_min_tests: int = Field(default=3, ge=1, le=50)
+    # judge: tester only. The statement's public worked examples (visible to any contestant):
+    # examples_fallback judges the Coder by them when the Tester gives no verdict (reference
+    # rejected or too few tests); examples_gate also requires them for a Tester "solved".
+    examples_fallback: bool = False
+    examples_gate: bool = False
+    reflect_on_success: bool = True
+    reflect_on_rejected: bool = True
+    write_dedup: float | None = Field(default=None, gt=0.0, le=1.0)
+    problem_chars: int = Field(default=3000, ge=500, le=20000)  # statement shown when reflecting
+
+
 class PairedMemory(BaseModel):
     """Condition C: lessons frozen from one generation of a generation-loop run (read only)."""
 
@@ -110,10 +143,24 @@ class PairedMemory(BaseModel):
     run: str = Field(min_length=1)  # loop run directory containing run.db
     generation: int = Field(ge=0)  # snapshot as of the end of this generation
     # relevant: top-k by similarity (C). random / decoy / empty: controls, same prompt format.
-    mode: Literal["relevant", "random", "decoy", "empty"] = "relevant"
+    # oracle: show the lessons a relevance-label file marks relevant to the problem (an upper
+    # bound for retrieval: needs `labels`)
+    mode: Literal["relevant", "random", "decoy", "empty", "oracle"] = "relevant"
+    labels: str | None = None  # relevance-label JSON for mode: oracle
     k: int = Field(4, ge=1, le=12)
     embedder: str = "hashing"
     tester_reads: bool = True  # the Tester sees the same lessons (shared pool, as in the loop)
+    # re-rank the embedder's top `candidates` (none, bm25, rrf = fuse both ranks,
+    # llm = the model picks k of them; one extra call per pool per problem)
+    rerank: Literal["none", "bm25", "rrf", "llm"] = "none"
+    candidates: int = Field(10, ge=1, le=500)
+    # shared: one retrieval over all lessons for both roles; by_role: each role retrieves
+    # from its own lessons only (Coder reads Coder lessons, Tester reads Tester lessons)
+    pools: Literal["shared", "by_role"] = "shared"
+    query: Literal["statement", "summary"] = "statement"  # summary: one extra call per problem
+    # lessons: one-line lessons from run.db; examples: solved earlier problems with their code
+    # (examples.json from capylab build-examples), shown to the Coder only
+    kind: Literal["lessons", "examples"] = "lessons"
 
 
 class PairedConfig(BaseModel):
@@ -127,6 +174,25 @@ class PairedConfig(BaseModel):
     seed: int | None = None
     max_inputs: int | None = Field(None, gt=0)
     max_repairs: int = Field(3, ge=0, le=3)
+    # independent attempts per problem (seed + i), for per-problem success rates; rows are
+    # named "<task>#<i>" when samples > 1
+    samples: int = Field(1, ge=1, le=20)
+    # Decorrelated checks (expected_from: tester). stress: the Tester writes a brute-force
+    # reference and a random small-input generator; `stress_inputs` generated inputs are added to
+    # its hand-picked ones (differential testing, as in ALGO). perf_probe: the Tester also writes
+    # one maximum-size input; a solution that passes the tests must finish on it within the time
+    # limit, or the Coder is told it is too slow (no expected output is needed).
+    stress: bool = False
+    stress_inputs: int = Field(40, ge=1, le=200)
+    perf_probe: bool = False
+    # What to do when the Tester's suite fails a solution. repair: ask the Coder to fix it (up
+    # to max_repairs times). resample: ask for a fresh, independent solution instead (same budget,
+    # 1 + max_repairs Coder calls) and keep the first one that passes the suite; if none passes,
+    # keep the one that passes the most tests.
+    strategy: Literal["repair", "resample"] = "repair"
+    # seed for the model's sampling when it should differ from `seed` (which also picks the
+    # problem subset): lets several runs on the same problems run in parallel
+    sample_seed: int | None = None
     # Where B's visible expected outputs come from. "tester": the Tester writes its own
     # reference and the sandbox runs it (main protocol, as in the generation loop).
     # "oracle": the benchmark's canonical solution (upper bound; the Tester never errs).
@@ -142,17 +208,21 @@ class PairedConfig(BaseModel):
     input_shape_hint: bool = True
     # Condition C: add a frozen memory snapshot (None = condition B, no memory block at all).
     memory: PairedMemory | None = None
+    # Memory building (capylab stream). Ignored by capylab pilot.
+    stream: StreamConfig | None = None
     # Input and output USD per million tokens, supplied together or left unknown.
     rates: tuple[float, float] | None = None
 
     @model_validator(mode="after")
     def _validate_pilot(self) -> PairedConfig:
         if self.source not in {"smoke", "humaneval+", "mbpp+"} and not self.source.startswith(
-            "jsonl:"
+            ("jsonl:", "livecodebench:")
         ):
             raise ValueError("unknown benchmark source")
         if self.limit is not None and self.seed is None:
             raise ValueError("supply a sampling seed with limit")
+        if self.source.startswith("livecodebench:") and self.expected_from != "tester":
+            raise ValueError("livecodebench has no canonical solution: use expected_from: tester")
         if self.rates and min(self.rates) < 0:
             raise ValueError("negative token rate")
         if self.sandbox.backend != "docker" and not (

@@ -5,6 +5,15 @@
 Read this first to see where the experiments stand. Newest entry on top. Each entry lists
 what changed, what we found and what is still open.
 
+## 2026-12-30: LiveCodeBench, why memory does not help, decorrelated Tester (Boris)
+
+Full results, commands and open items: [results-2026-12-30.md](results-2026-12-30.md).
+
+* GPT-OSS-20B, 40 LiveCodeBench problems x 3 attempts: no memory condition changes the final solve rate (55.8% without memory; all p >= 0.51).
+* Oracle retrieval, verified-correct examples and a coverage check rule out wrong content, retrieval and coverage: relevant lessons are not useful.
+* Memory slightly helps the Coder's first attempt and lowers the Tester's catch rate.
+* Decorrelated Tester (`--stress --perf-probe`): wrong solutions let through 16 to 10; 40 of 50 remaining failures are bugs the Coder cannot repair. Testing `--resample` next.
+
 ## 2026-12-23: lesson sources, full HumanEval+ C vs empty, diagnosis (Boris)
 
 * New optional lesson sources (solved and rejected tasks): an 8-generation loop wrote 68 lessons instead of 2 ([lesson-sources.md](lesson-sources.md)).

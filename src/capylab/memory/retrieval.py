@@ -7,6 +7,10 @@ the ablations:
 * ``random``   - k approved lessons at random (does relevance matter?)
 * ``decoy``    - k length-matched irrelevant texts (does extra prompt text alone help?)
 * ``none``     - no memory
+
+``relevant`` ranks by the embedder, then optionally re-ranks the top ``candidates``
+(``rerank``): ``bm25`` orders them by keyword overlap (BM25), ``rrf`` fuses the embedder's
+and BM25's ranks (reciprocal rank fusion). ``authors`` restricts the pool, for per-role memory.
 """
 
 from __future__ import annotations
@@ -112,6 +116,52 @@ DECOY_POOL = [
 ]
 
 
+RERANKERS = ("none", "bm25", "rrf")
+RRF_K = 60  # standard constant for reciprocal rank fusion
+
+
+def tokens(text: str) -> list[str]:
+    return _TOKEN.findall(text.lower())
+
+
+def bm25_scores(
+    query: str,
+    docs: list[str],
+    *,
+    corpus: list[str] | None = None,
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> list[float]:
+    """Okapi BM25 of ``query`` against each doc; IDF from ``corpus`` (default: the docs)."""
+    corpus_toks = [tokens(d) for d in (corpus if corpus is not None else docs)]
+    n = len(corpus_toks)
+    if n == 0 or not docs:
+        return [0.0] * len(docs)
+    df: dict[str, int] = {}
+    for toks in corpus_toks:
+        for t in set(toks):
+            df[t] = df.get(t, 0) + 1
+    avgdl = sum(len(t) for t in corpus_toks) / n or 1.0
+    q = set(tokens(query))
+    out = []
+    for doc in docs:
+        toks = tokens(doc)
+        tf: dict[str, int] = {}
+        for t in toks:
+            if t in q:
+                tf[t] = tf.get(t, 0) + 1
+        score = 0.0
+        for t, f in tf.items():
+            idf = math.log(1 + (n - df.get(t, 0) + 0.5) / (df.get(t, 0) + 0.5))
+            score += idf * f * (k1 + 1) / (f + k1 * (1 - b + b * len(toks) / avgdl))
+        out.append(score)
+    return out
+
+
+def lesson_text(lesson: Lesson) -> str:
+    return f"{lesson.skill} {lesson.text}"
+
+
 def retrieve(
     query: str,
     lessons: list[Lesson],
@@ -120,7 +170,16 @@ def retrieve(
     mode: RetrievalMode,
     embedder: Embedder,
     rng: random.Random,
+    rerank: str = "none",
+    candidates: int = 10,
+    authors: tuple[str, ...] | None = None,
 ) -> list[Lesson]:
+    if rerank == "llm":
+        raise ValueError("rerank llm needs a model: use FrozenMemory in a paired run")
+    if rerank not in RERANKERS:
+        raise ValueError(f"unknown rerank {rerank!r}: choose from {', '.join(RERANKERS)}")
+    if authors is not None:
+        lessons = [lesson for lesson in lessons if lesson.author in authors]
     if mode == RetrievalMode.NONE:
         return []
     if mode == RetrievalMode.DECOY:
@@ -142,11 +201,24 @@ def retrieve(
         return []
     if mode == RetrievalMode.RANDOM:
         return rng.sample(lessons, min(k, len(lessons)))
-    vecs = embedder.embed([f"{lesson.skill} {lesson.text}" for lesson in lessons])
+    texts = [lesson_text(lesson) for lesson in lessons]
+    vecs = embedder.embed(texts)
     q = embedder.embed([query])[0]
     scores = vecs @ q
     order = sorted(range(len(lessons)), key=lambda i: (-float(scores[i]), lessons[i].id))
-    return [lessons[i] for i in order[:k]]
+    if rerank == "none":
+        return [lessons[i] for i in order[:k]]
+    pool = order[: max(candidates, k)]
+    kw = bm25_scores(query, [texts[i] for i in pool], corpus=texts)
+    bm25_rank = sorted(range(len(pool)), key=lambda j: (-kw[j], lessons[pool[j]].id))
+    if rerank == "bm25":
+        ranked = [pool[j] for j in bm25_rank]
+    else:  # rrf: the embedder's rank in the pool is its position j
+        fused = {j: 1 / (RRF_K + j + 1) for j in range(len(pool))}
+        for r, j in enumerate(bm25_rank):
+            fused[j] += 1 / (RRF_K + r + 1)
+        ranked = [pool[j] for j in sorted(fused, key=lambda j: (-fused[j], lessons[pool[j]].id))]
+    return [lessons[i] for i in ranked[:k]]
 
 
 def render_lessons(lessons: list[Lesson]) -> str:

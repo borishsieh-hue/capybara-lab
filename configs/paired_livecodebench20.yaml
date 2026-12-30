@@ -1,0 +1,15 @@
+# Paired run on a LiveCodeBench contest-date window (docs/livecodebench.md).
+# Download the dataset files first:  python scripts/fetch_livecodebench.py --out data/lcb
+# Pilot: a seeded random 20 of the 131 February-April 2025 problems.
+# Standard-input tasks become `def solve(stdin: str) -> str`; outputs are compared as
+# printed text. LeetCode tasks keep their function signature.
+source: livecodebench:data/lcb:2025-02-01:2025-04-30
+limit: 20                  # random 20 of the window (seed below), to check the pipeline first
+seed: 42
+expected_from: tester
+llm: {}
+sandbox:
+  backend: docker
+  timeout_s: 6.0             # per test; Python solutions to contest problems need more than 2 s
+  memory_mb: 1024
+  max_output_bytes: 50000000 # all printed outputs of one batch come back in a single message

@@ -408,6 +408,107 @@ Write at most ONE lesson about avoiding that kind of mistake in future tasks.
 {CONCRETE_LESSON_NOTE}"""
 
 
+def _problem_view(problem_prompt: str, limit: int) -> str:
+    text = problem_prompt if len(problem_prompt) <= limit else problem_prompt[:limit] + "\n[...]"
+    return _untrusted("problem", text)
+
+
+STREAM_LESSON_NOTE = """Write the lesson in this exact form:
+"When <a feature you can recognise from a problem statement>, <a specific action>, because <why>."
+{role_rule}
+Rules:
+- The feature must be visible in a NEW problem's statement (its constraints, input shape or what
+  it asks for), for example "When N is up to 2e5 and the answer depends on pairs of indices" or
+  "When the output must be printed modulo 998244353".
+- The action must be specific: a named algorithm, data structure, formula, or a precise check.
+- Do NOT write advice a competent programmer already follows, such as: avoid exponential
+  algorithms for large inputs, read or split the input, test edge cases, test the maximum size,
+  test all-equal arrays, check the constraints, use efficient algorithms.
+- Do NOT mention this problem's story, names, objects (stones, snakes, ...) or specific numbers
+  from its examples.
+- If there is nothing specific to learn, return an empty list. An empty list is better than a
+  generic lesson.
+JSON shape: {{"lessons": [{{"text": "When ..., ..., because ...", "skill": "snake_case_skill"}}]}}"""
+
+CODER_LESSON_RULE = (
+    "The lesson is for a programmer writing a solution: it names how to solve or implement "
+    "something, or a mistake in the solution to avoid."
+)
+TESTER_LESSON_RULE = (
+    "The lesson is for a tester: it names a kind of input that breaks a specific wrong approach "
+    "(say which approach), for problems with that feature."
+)
+
+
+def stream_lesson_ok(text: str) -> bool:
+    """Lessons from capylab stream must follow the "When ..., ..., because ..." form."""
+    t = text.strip().lower()
+    return t.startswith(("when ", "if ")) and "because" in t and len(t) >= 40
+
+
+def stream_reflect(
+    *,
+    role: str,
+    outcome: str,
+    problem_prompt: str,
+    limit: int = 3000,
+    code: str = "",
+    feedback: str = "",
+    inputs: list[str] | None = None,
+    n_tests: int = 0,
+) -> str:
+    """Reflection after one benchmark problem while memory is built (capylab stream).
+
+    Only what the agents saw is used: the problem, their own code and the Tester's visible tests.
+    """
+    who = "Coder" if role == "coder" else "Tester"
+    if outcome == "coder_failed":
+        situation = "Your FIRST solution failed some of the Tester's tests."
+        detail = f"Your solution:\n{_untrusted('code', code)}\n\nFailing tests:\n{_untrusted('tests', feedback)}"
+        ask = "Write at most ONE lesson that would have prevented this kind of failure."
+    elif outcome == "solved":
+        if role == "coder":
+            situation = f"Your FIRST solution passed all {n_tests} of the Tester's tests."
+            detail = f"Your solution:\n{_untrusted('code', code)}"
+            ask = (
+                "Write at most ONE reusable technique from this solution for FUTURE, DIFFERENT "
+                "problems, only if it is more specific than what any competent programmer knows."
+            )
+        else:
+            situation = (
+                f"The Coder's first solution passed all {n_tests} of your tests, so your tests "
+                "exposed no weakness."
+            )
+            detail = (
+                f"Your test inputs:\n{_untrusted('inputs', chr(10).join(inputs or []) or '(none)')}"
+            )
+            ask = (
+                "Write at most ONE lesson about inputs more likely to expose a weakness next time."
+            )
+    elif outcome == "tester_kill":
+        situation = "Your tests exposed a bug in the Coder's first solution."
+        detail = f"Tests the Coder failed:\n{_untrusted('tests', feedback)}"
+        ask = "Write at most ONE lesson about designing inputs that expose bugs like this."
+    elif outcome == "rejected":
+        situation = (
+            "Your reference solution did not reproduce the problem's worked examples, so your tests "
+            "could not be used. The program already checks the examples: do NOT suggest checking them."
+        )
+        detail = f"Your reference:\n{_untrusted('code', code)}\n\nWhat went wrong:\n{_untrusted('errors', feedback)}"
+        ask = "Name the specific mistake and write at most ONE lesson about avoiding it."
+    else:
+        raise ValueError(f"unknown outcome {outcome!r}")
+    return f"""Reflect as the {who}. {situation}
+
+Problem:
+{_problem_view(problem_prompt, limit)}
+
+{detail}
+
+{ask}
+{STREAM_LESSON_NOTE.format(role_rule=CODER_LESSON_RULE if role == "coder" else TESTER_LESSON_RULE)}"""
+
+
 PAIRED_VERSION = "paired-v2"
 
 
@@ -422,6 +523,7 @@ def paired_prompt(
     kind: str = "suite",
     shape: bool = False,
     lessons: str | None = None,
+    lessons_header: str | None = None,
 ) -> str:
     """Public fixed-task view. The Tester never receives a Coder turn.
 
@@ -431,10 +533,11 @@ def paired_prompt(
     """
     public = _untrusted("problem", problem)
     if lessons is not None:  # condition C (or a memory control): same block in every role
-        public += (
-            "\nLessons from memory (general advice from earlier tasks; use only what applies):\n"
-            + _untrusted("memory", lessons)
+        header = (
+            lessons_header
+            or "Lessons from memory (general advice from earlier tasks; use only what applies)"
         )
+        public += f"\n{header}:\n" + _untrusted("memory", lessons)
     params = signature_params(problem, entry) if shape and role == "tester" else None
     fmt = "\n" + input_shape_note(entry, params) if params else ""
     if role == "tester" and kind == "fix":
@@ -454,6 +557,27 @@ Write replacement inputs that the problem statement allows: the right number of 
 arguments with the right types, small, and handled by a correct implementation.
 Give up to 8 positional argument lists.{fmt}
 JSON shape: {{"inputs": [[...], [...]]}}"""
+    if role == "tester" and with_reference and kind in ("stress", "stress_probe"):
+        probe = (
+            f'\n- "big": Python source defining big() that returns ONE positional argument list '
+            f"for {entry} at the MAXIMUM sizes the constraints allow (largest N, longest strings, "
+            "largest values). It is only run to check speed, so it needs no answer."
+            if kind == "stress_probe"
+            else ""
+        )
+        shape_big = ', "big": "def big(): ..."' if kind == "stress_probe" else ""
+        return f"""You are testing implementations of {entry} by differential testing.
+{public}
+Write:
+- "reference": a BRUTE-FORCE implementation of {entry}: try every possibility exhaustively,
+  ignore efficiency entirely, and make it as simple and obviously correct as possible. It only
+  needs to work on SMALL inputs. Use only the Python standard library.
+- "generator": Python source defining gen(seed) that returns ONE random valid positional
+  argument list for {entry}, using random.Random(seed). Keep every size SMALL (for example
+  N <= 8, values <= 10, short strings) so the brute force finishes instantly, but vary the
+  shapes: include duplicates, extremes of the small range and degenerate cases.
+- "inputs": up to 12 hand-picked small edge cases.{probe}{fmt}
+JSON shape: {{"reference": "...", "generator": "def gen(seed): ...", "inputs": [[...], [...]]{shape_big}}}"""
     if role == "tester" and with_reference:
         return f"""Write test INPUTS that would expose bugs in implementations of {entry}.
 Also write your own REFERENCE implementation of {entry}: its outputs on your inputs are the
