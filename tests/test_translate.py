@@ -47,6 +47,7 @@ def test_translation_adds_coder_lessons_to_a_copy(tmp_path):
     added = [x for x in lessons if "translated_from" in x.evidence]
     assert len(lessons) == 4 and len(added) == 1 and added[0].author == "coder"
     assert json.loads(added[0].evidence)["translated_from"].startswith("L")
-    assert "PROGRAMMER" in script.seen[0] and "edge limit" in script.seen[0]
+    assert all("PROGRAMMER" in m for m in script.seen)  # lesson order follows the ids
+    assert any("edge limit" in m for m in script.seen)
     coder_pool = FrozenMemory(lessons, k=4, pools="by_role").for_roles("p", "edge limit")["coder"]
     assert added[0] in coder_pool
