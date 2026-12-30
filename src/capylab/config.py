@@ -143,7 +143,10 @@ class PairedMemory(BaseModel):
     run: str = Field(min_length=1)  # loop run directory containing run.db
     generation: int = Field(ge=0)  # snapshot as of the end of this generation
     # relevant: top-k by similarity (C). random / decoy / empty: controls, same prompt format.
-    mode: Literal["relevant", "random", "decoy", "empty"] = "relevant"
+    # oracle: show the lessons a relevance-label file marks relevant to the problem (an upper
+    # bound for retrieval: needs `labels`)
+    mode: Literal["relevant", "random", "decoy", "empty", "oracle"] = "relevant"
+    labels: str | None = None  # relevance-label JSON for mode: oracle
     k: int = Field(4, ge=1, le=12)
     embedder: str = "hashing"
     tester_reads: bool = True  # the Tester sees the same lessons (shared pool, as in the loop)

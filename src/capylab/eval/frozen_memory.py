@@ -58,10 +58,20 @@ class FrozenMemory:
     candidates: int = 10
     pools: str = "shared"  # shared | by_role
     query: str = "statement"  # statement | summary (a model-written summary picks lessons)
+    oracle: dict[str, set[str]] | None = None  # mode oracle: task -> relevant lesson ids
 
     @classmethod
     def from_config(cls, cfg: PairedMemory, seed: int | None) -> FrozenMemory:
+        oracle = None
+        if cfg.mode == "oracle":
+            if not cfg.labels:
+                raise ValueError("memory mode oracle needs --memory-labels (relevance-label JSON)")
+            import json
+
+            marks = json.loads(Path(cfg.labels).read_text(encoding="utf-8"))["labels"]
+            oracle = {t: {i for i, v in row.items() if v} for t, row in marks.items()}
         return cls(
+            oracle=oracle,
             lessons=load_snapshot(cfg.run, cfg.generation),
             mode=cfg.mode,
             k=cfg.k,
@@ -84,6 +94,16 @@ class FrozenMemory:
         """
         if self.mode == "empty":
             return []
+        if self.mode == "oracle":  # the labelled-relevant lessons: perfect retrieval
+            relevant = (self.oracle or {}).get(task_id.split("#")[0], set())
+            pool = [
+                x
+                for x in self.lessons
+                if x.id in relevant
+                and (self.pools != "by_role" or role is None or x.author == role)
+            ]
+            rng = random.Random(f"{self.seed}-{task_id}-{role}")
+            return rng.sample(pool, min(k or self.k, len(pool)))
         llm = self.rerank == "llm" and self.mode == "relevant"
         authors = (role,) if self.pools == "by_role" and role is not None else None
         rng = random.Random(f"{self.seed}-{task_id}" + (f"-{role}" if authors else ""))

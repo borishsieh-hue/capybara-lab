@@ -42,7 +42,8 @@ def pilot(
         None, min=0, help="Condition C: use the snapshot at the end of this generation"
     ),
     memory_mode: str = typer.Option(
-        "relevant", help="Condition C: relevant, or a control: random, decoy, empty"
+        "relevant",
+        help="Condition C: relevant, oracle (labelled-relevant lessons), or a control: random, decoy, empty",
     ),
     memory_embedder: str | None = typer.Option(
         None, help="Condition C: retrieval embedder (hashing or sentence-transformers:<model>)"
@@ -66,6 +67,9 @@ def pilot(
         None, help="Condition C: lessons (default) or examples (from capylab build-examples)"
     ),
     memory_k: int | None = typer.Option(None, min=1, max=12, help="Condition C: items shown"),
+    memory_labels: Path | None = typer.Option(
+        None, exists=True, dir_okay=False, help="Condition C, mode oracle: relevance labels"
+    ),
     seed: int | None = typer.Option(
         None, help="Sampling seed (overrides the YAML; the problem subset stays the YAML's)"
     ),
@@ -114,6 +118,7 @@ def pilot(
                         ("query", memory_query),
                         ("kind", memory_kind),
                         ("k", memory_k),
+                        ("labels", str(memory_labels) if memory_labels else None),
                     )
                     if value is not None
                 },

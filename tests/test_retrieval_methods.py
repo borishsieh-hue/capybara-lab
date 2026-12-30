@@ -232,3 +232,25 @@ def test_llm_picks_feed_retrieval_eval():
     from capylab.memory.query import parse_picks
 
     assert [x.id for x in parse_picks("not json", LESSONS, 2)] == ["L1", "L2"]
+
+
+def test_oracle_mode_shows_the_labelled_relevant_lessons(tmp_path, sandbox):
+    from capylab.config import PairedMemory
+
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"labels": {"p": {"L1": True, "L3": True, "L2": False}}}))
+    oracle = {"p": {"L1", "L3"}}
+    memory = FrozenMemory(LESSONS, k=4, mode="oracle", oracle=oracle, pools="by_role", seed=1)
+    shown = memory.for_roles("p#2", "ignored")  # attempts share the problem's labels
+    assert [x.id for x in shown["coder"]] == ["L1"] and [x.id for x in shown["tester"]] == ["L3"]
+    assert memory.for_roles("other", "x") == {"coder": [], "tester": []}
+    with pytest.raises(ValueError, match="memory-labels"):
+        FrozenMemory.from_config(PairedMemory(run=str(tmp_path), generation=0, mode="oracle"), 1)
+    script = Script({"code": GOOD}, {"reference": GOOD, "inputs": [[1], [3]]})
+    shared = FrozenMemory(
+        [L(1, "Double the input value.", skill="arith")], mode="oracle", oracle={"p": {"L1"}}
+    )
+    row = Pair(
+        CFG, script, sandbox, Tracer(tmp_path / "t.jsonl", "r"), PROBLEM, memory=shared
+    ).run()
+    assert row["memory_ids"] == ["L1"] and "Double the input value." in script.seen[0]
