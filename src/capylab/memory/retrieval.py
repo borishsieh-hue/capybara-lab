@@ -174,6 +174,8 @@ def retrieve(
     candidates: int = 10,
     authors: tuple[str, ...] | None = None,
 ) -> list[Lesson]:
+    if rerank == "llm":
+        raise ValueError("rerank llm needs a model: use FrozenMemory in a paired run")
     if rerank not in RERANKERS:
         raise ValueError(f"unknown rerank {rerank!r}: choose from {', '.join(RERANKERS)}")
     if authors is not None:

@@ -541,6 +541,63 @@ def query_summaries(
     typer.echo(json.dumps(dict(problems=len(problems), summaries=len(queries))))
 
 
+@app.command("llm-picks")
+def llm_picks_cmd(
+    config: Path = typer.Option(..., exists=True, dir_okay=False, help="Paired YAML (problems)"),
+    memory_run: Path = typer.Option(..., file_okay=False, help="Memory run"),
+    memory_generation: int = typer.Option(..., min=0, help="Snapshot after this generation"),
+    out: Path = typer.Option(..., help="Picks JSON to write"),
+    llm: str | None = typer.Option(None, help="Model profile that picks (configs/models)"),
+    allow_paid: bool = typer.Option(False, help="Authorize live inference for this invocation"),
+    queries: Path | None = typer.Option(
+        None, exists=True, dir_okay=False, help="Summaries: candidates found with the summary"
+    ),
+    embedder: str = typer.Option("hashing", help="Embedder that finds the candidates"),
+    candidates: int = typer.Option(15, min=2, max=50, help="Candidates the model picks from"),
+    pools: str = typer.Option("shared", help="shared or by_role"),
+    k: int = typer.Option(4, min=1, max=20, help="Lessons picked per role"),
+) -> None:
+    """The model picks k lessons from the top candidates, per test problem (rerank: llm)."""
+    from pydantic import ValidationError
+
+    from capylab.eval.retrieval_eval import Method, llm_picks
+    from capylab.llm.base import make_client
+
+    try:
+        cfg, problems, lessons = _retrieval_inputs(config, memory_run, memory_generation, llm)
+        if cfg.llm.provider != "mock" and not allow_paid:
+            raise ValueError("Live inference requires --allow-paid")
+        if out.exists():
+            raise ValueError(f"{out} exists: choose another --out")
+        if pools not in ("shared", "by_role"):
+            raise ValueError("--pools must be shared or by_role")
+        summaries = json.loads(queries.read_text(encoding="utf-8"))["queries"] if queries else None
+    except (ValidationError, ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    query = "summary" if summaries else "statement"
+    method = Method("llm", embedder, "llm", candidates, pools, query)
+    picked = llm_picks(
+        problems,
+        lessons,
+        make_client(cfg.llm),
+        method,
+        k=k,
+        queries=summaries,
+        temperature=cfg.llm.temperature,
+        max_tokens=cfg.llm.max_tokens,
+        seed=cfg.seed,
+    )
+    meta = dict(
+        memory_run=str(memory_run),
+        memory_generation=memory_generation,
+        model=cfg.llm.model,
+        k=k,
+        candidates_from=dict(embedder=embedder, candidates=candidates, pools=pools, query=query),
+    )
+    out.write_text(json.dumps(dict(meta=meta, picks=picked), indent=1), encoding="utf-8")
+    typer.echo(json.dumps(dict(problems=len(picked))))
+
+
 @app.command("retrieval-eval")
 def retrieval_eval(
     labels: Path = typer.Option(..., exists=True, dir_okay=False, help="From relevance-label"),
@@ -551,6 +608,9 @@ def retrieval_eval(
     out: Path | None = typer.Option(None, help="Also write the results as JSON"),
     queries: Path | None = typer.Option(
         None, exists=True, dir_okay=False, help="From query-summaries: adds summary-query rows"
+    ),
+    picks: Path | None = typer.Option(
+        None, exists=True, dir_okay=False, help="From llm-picks: adds the model-picks row"
     ),
 ) -> None:
     """Compare retrieval methods against the labels, offline (docs/retrieval-eval.md)."""
@@ -573,7 +633,31 @@ def retrieval_eval(
     summaries = None
     if queries is not None:
         summaries = json.loads(queries.read_text(encoding="utf-8"))["queries"]
-    results = compare(problems, lessons, marks, k=k, seed=cfg.seed, queries=summaries)
+    picked, picks_method = None, None
+    if picks is not None:
+        from capylab.eval.retrieval_eval import Method
+
+        data = json.loads(picks.read_text(encoding="utf-8"))
+        picked = data["picks"]
+        m = data["meta"]["candidates_from"]
+        picks_method = Method(
+            f"model picks {k} of {m['candidates']} ({m['embedder'].split(':')[-1]}, {m['query']})",
+            m["embedder"],
+            "llm",
+            m["candidates"],
+            m["pools"],
+            m["query"],
+        )
+    results = compare(
+        problems,
+        lessons,
+        marks,
+        k=k,
+        seed=cfg.seed,
+        queries=summaries,
+        picks=picked,
+        picks_method=picks_method,
+    )
     typer.echo(table(results))
     if out is not None:
         out.write_text(json.dumps(results, indent=2), encoding="utf-8")

@@ -5,7 +5,7 @@
 | Option | Values | Meaning |
 | --- | --- | --- |
 | embedder | `hashing` (default), `sentence-transformers:all-MiniLM-L6-v2` | first ranking: word overlap, or meaning |
-| rerank | `none` (default), `bm25`, `rrf` | re-order the embedder's top `candidates`: by BM25 keyword score, or by fusing both ranks (reciprocal rank fusion) |
+| rerank | `none` (default), `bm25`, `rrf`, `llm` | re-order the embedder's top `candidates`: by BM25 keyword score, by fusing both ranks (reciprocal rank fusion), or let the model pick k of them (one extra call per pool per problem) |
 | candidates | 10 (default) | how many of the embedder's lessons are re-ranked |
 | pools | `shared` (default), `by_role` | one retrieval for both roles, or each role retrieves from its own lessons only |
 | k | 4 (default) | lessons shown per role |
@@ -49,6 +49,18 @@ uv pip install -e ".[embeddings]"`.
      --out runs/queries-test40.json --allow-paid
    capylab retrieval-eval ... --queries runs/queries-test40.json
    ```
+
+   Model picks (`rerank: llm`) are written once and passed with `--picks`:
+
+   ```bash
+   capylab llm-picks --config configs/paired_livecodebench40.yaml --memory-run runs/stream-jan \
+     --memory-generation 51 --queries runs/queries-test40.json --candidates 15 \
+     --llm gpt-oss-20b --out runs/picks-test40.json --allow-paid
+   capylab retrieval-eval ... --queries runs/queries-test40.json --picks runs/picks-test40.json
+   ```
+
+   When the same model labels and picks, its picks are graded by its own judgement: label with
+   another model (`relevance-label --llm qwen3.5-9b`) for a fair score.
 
 | Measure | Meaning |
 | --- | --- |

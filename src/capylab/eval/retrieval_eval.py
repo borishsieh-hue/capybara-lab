@@ -131,7 +131,10 @@ def evaluate(
     seed: int | None = None,
     embedders: dict[str, Any] | None = None,
     queries: dict[str, str] | None = None,
+    picks: dict[str, dict[str, list[str]]] | None = None,
 ) -> dict:
+    if method.rerank == "llm" and not picks:
+        raise ValueError("rerank llm needs --picks from capylab llm-picks")
     if method.query == "summary" and not queries:
         raise ValueError("summary query needs --queries from capylab query-summaries")
     cache = embedders if embedders is not None else {}
@@ -142,7 +145,7 @@ def evaluate(
         k=k,
         seed=seed,
         embedder=cache[method.embedder],
-        rerank=method.rerank,
+        rerank="none" if method.rerank == "llm" else method.rerank,
         candidates=method.candidates,
         pools=method.pools,
     )
@@ -156,7 +159,14 @@ def evaluate(
             if marks is None:
                 continue
             query = (queries or {}).get(p.task_id) if method.query == "summary" else None
-            shown_by_role = memory.for_roles(p.task_id, query or p.prompt)
+            if method.rerank == "llm":
+                chosen = (picks or {}).get(p.task_id, {})
+                shown_by_role = {
+                    r: [by_id[i] for i in chosen.get(r, []) if i in by_id]
+                    for r in ("coder", "tester")
+                }
+            else:
+                shown_by_role = memory.for_roles(p.task_id, query or p.prompt)
             if role == "both":
                 shown = list(dict.fromkeys(x.id for ls in shown_by_role.values() for x in ls))
                 pool = (
@@ -199,10 +209,14 @@ def compare(
     k: int = 4,
     seed: int | None = None,
     queries: dict[str, str] | None = None,
+    picks: dict | None = None,
+    picks_method: Method | None = None,
 ) -> list[dict]:
     """Evaluate several methods; ones whose embedder cannot load are reported as skipped."""
     out, cache = [], {}
     chosen = methods or (STANDARD + SUMMARY if queries else STANDARD)
+    if picks and picks_method is not None and methods is None:
+        chosen = [*chosen, picks_method]
     for method in chosen:
         try:
             out.append(
@@ -215,6 +229,7 @@ def compare(
                     seed=seed,
                     embedders=cache,
                     queries=queries,
+                    picks=picks,
                 )
             )
         except ValueError as exc:
@@ -244,6 +259,53 @@ def summarize_queries(
             q = None
         if q:
             out[p.task_id] = q
+    return out
+
+
+def llm_picks(
+    problems: list[HeldoutProblem],
+    lessons: list[Lesson],
+    client: LLMClient,
+    method: Method,
+    *,
+    k: int = 4,
+    queries: dict[str, str] | None = None,
+    temperature: float = 0.7,
+    max_tokens: int | None = None,
+    seed: int | None = None,
+) -> dict[str, dict[str, list[str]]]:
+    """The model's k picks from ``method``'s candidates, per problem and role (rerank: llm)."""
+    from capylab.memory.query import parse_picks, pick_messages
+
+    memory = FrozenMemory(
+        lessons=lessons,
+        k=k,
+        seed=seed,
+        embedder=make_embedder(method.embedder),
+        rerank="llm",
+        candidates=method.candidates,
+        pools=method.pools,
+    )
+    out: dict[str, dict[str, list[str]]] = {}
+    for p in problems:
+        query = (queries or {}).get(p.task_id) if method.query == "summary" else None
+        cands = memory.for_roles(p.task_id, query or p.prompt)
+        done: dict[tuple, list[str]] = {}
+        row: dict[str, list[str]] = {}
+        for role, pool in cands.items():
+            key = tuple(x.id for x in pool)
+            if key not in done:
+                options: dict[str, Any] = dict(temperature=temperature, seed=seed)
+                if max_tokens:
+                    options["max_tokens"] = max_tokens
+                try:
+                    reply = client.complete(pick_messages(p.prompt, pool, k), **options)
+                    obj = extract_json(reply.text)
+                except (LLMError, ValueError, RecursionError):
+                    obj = {}
+                done[key] = [x.id for x in parse_picks(obj, pool, k)] if pool else []
+            row[role] = done[key]
+        out[p.task_id] = row
     return out
 
 

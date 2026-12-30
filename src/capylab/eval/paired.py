@@ -20,7 +20,7 @@ from capylab.eval.text_output import TEXT_HELPERS, normalize_text
 from capylab.judge import compare_results, failure_feedback, values_equal
 from capylab.llm.base import LLMClient, LLMError, Message
 from capylab.llm.structured import extract_json
-from capylab.memory.query import query_messages
+from capylab.memory.query import parse_picks, pick_messages, query_messages
 from capylab.sandbox.base import CallResult, ExecResult, Sandbox
 from capylab.schemas import AttackTests, CoderSolution, JudgeReport
 from capylab.tracing import Tracer
@@ -234,6 +234,25 @@ class Pair:
             Message("user", prompt),
         ]
         return self.call(role, messages)
+
+    def pick_lessons(self, candidates: dict[str, list]) -> dict[str, list]:
+        """rerank: llm. The model picks k lessons from each pool's candidates (one call each)."""
+        k, picked, done = self.memory.k, {}, {}
+        for role, cands in candidates.items():
+            key = tuple(x.id for x in cands)
+            if not cands:
+                picked[role] = []
+            elif key in done:  # shared pool: both roles read the same pick
+                picked[role] = done[key]
+            else:
+                try:
+                    obj = self.call("pick", pick_messages(self.problem.prompt, cands, k))
+                except LLMError as exc:
+                    if exc.category == "model_mismatch":
+                        raise
+                    obj = {}
+                picked[role] = done[key] = parse_picks(obj, cands, k)
+        return picked
 
     def call(self, role: str, messages: list[Message]) -> dict:
         """Send one request, trace and meter it; the parsed JSON object, or {}."""
@@ -507,6 +526,8 @@ class Pair:
                 query = summary.strip() if summary and summary.strip() else p.prompt
                 row["memory_query"] = query
             by_role = self.memory.for_roles(p.task_id, query)
+            if self.memory.rerank == "llm" and self.memory.mode == "relevant":
+                by_role = self.pick_lessons(by_role)
             self._lessons = {r: self.memory.render(ls) for r, ls in by_role.items()}
             ids = [lesson.id for ls in by_role.values() for lesson in ls]
             row["memory_ids"] = list(dict.fromkeys(ids))

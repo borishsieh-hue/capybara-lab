@@ -200,3 +200,34 @@ def test_retrieval_eval_uses_summaries_when_given():
     assert result["both"]["hit_at_k"] == pytest.approx(2 / 3, abs=1e-3)
     names = [r["method"]["name"] for r in compare(PROBLEMS, LESSONS, LABELS, queries=queries)]
     assert "word match, summary query" in names
+
+
+def test_llm_rerank_picks_from_candidates_in_the_paired_run(tmp_path, sandbox):
+    lessons = [L(i, f"Lesson number {i} about doubling values.", skill="arith") for i in range(6)]
+    memory = FrozenMemory(lessons, k=2, seed=1, rerank="llm", candidates=5)
+    script = Script(
+        {"ids": ["L4", "nope", "L4", "L1"]},  # unknown and repeated ids are dropped
+        {"code": GOOD},
+        {"reference": GOOD, "inputs": [[1], [3]]},
+    )
+    row = Pair(
+        CFG, script, sandbox, Tracer(tmp_path / "t.jsonl", "r"), PROBLEM, memory=memory
+    ).run()
+    assert row["memory_ids"] == ["L4", "L1"] and row["calls"][0]["role"] == "pick"
+    assert "Choose at most 2" in script.seen[0] and script.seen[0].count("Lesson number") == 5
+    with pytest.raises(ValueError, match="needs a model"):
+        _retrieve("x", "llm")
+
+
+def test_llm_picks_feed_retrieval_eval():
+    from capylab.eval.retrieval_eval import llm_picks
+
+    script = Script({"ids": ["L1", "L3"]}, {"ids": ["L2"]}, {"ids": []})
+    method = Method("m", "hashing", "llm", 5)
+    picks = llm_picks(PROBLEMS, LESSONS, script, method, k=2)
+    assert picks["a"] == {"coder": ["L1", "L3"], "tester": ["L1", "L3"]}
+    assert len(picks["c"]["coder"]) == 2  # nothing picked: the top candidates
+    result = evaluate(PROBLEMS, LESSONS, LABELS, method, k=2, picks=picks)
+    assert result["both"]["precision_at_k"] == pytest.approx(
+        3 / 5, abs=1e-3
+    )  # a: 2/2, b: 1/1, c: 0/2

@@ -40,3 +40,33 @@ def parse_query(text: str) -> str | None:
         return None
     q = obj.get("query") if isinstance(obj, dict) else None
     return q.strip() if isinstance(q, str) and q.strip() else None
+
+
+def pick_messages(statement: str, lessons: list, k: int, limit: int = 6000) -> list[Message]:
+    """Ask the model to choose the ``k`` candidate lessons most useful for this problem."""
+    text = statement if len(statement) <= limit else statement[:limit] + " ..."
+    listed = "\n".join(f"[{x.id}] ({x.skill}) {x.text}" for x in lessons)
+    return [
+        Message("system", f"{UNTRUSTED_RULE} {JSON_RULE}"),
+        Message(
+            "user",
+            "Read the programming problem and the candidate lessons from earlier problems. "
+            "Do not solve the problem.\n"
+            f"Choose at most {k} lessons that would concretely help a programmer solve THIS "
+            "problem or a tester break wrong solutions to it (its input format, the technique "
+            "it needs, its edge cases). Skip generic advice. Fewer is fine if few apply.\n"
+            'Reply as {"ids": ["<lesson id>", ...]} with the most useful first.\n\n'
+            f"<problem>\n{text}\n</problem>\n\n<lessons>\n{listed}\n</lessons>",
+        ),
+    ]
+
+
+def parse_picks(obj: object, candidates: list, k: int) -> list:
+    """Valid picked lessons in the model's order; the first ``k`` candidates if none."""
+    ids = obj.get("ids") if isinstance(obj, dict) else None
+    by_id = {x.id: x for x in candidates}
+    picked = []
+    for i in ids if isinstance(ids, list) else []:
+        if isinstance(i, str) and i in by_id and by_id[i] not in picked:
+            picked.append(by_id[i])
+    return picked[:k] if picked else candidates[:k]

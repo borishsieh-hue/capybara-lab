@@ -118,7 +118,7 @@ class StreamConfig(BaseModel):
     k: int = Field(default=4, ge=1, le=20)
     tester_reads: bool = True
     embedder: str = "hashing"
-    rerank: Literal["none", "bm25", "rrf"] = "none"
+    rerank: Literal["none", "bm25", "rrf", "llm"] = "none"
     candidates: int = Field(default=10, ge=1, le=50)
     pools: Literal["shared", "by_role"] = "shared"
     # what lessons are retrieved with: the statement, or a short model-written summary of the
@@ -142,8 +142,9 @@ class PairedMemory(BaseModel):
     k: int = Field(4, ge=1, le=12)
     embedder: str = "hashing"
     tester_reads: bool = True  # the Tester sees the same lessons (shared pool, as in the loop)
-    # re-rank the embedder's top `candidates` (none, bm25, rrf = fuse both ranks)
-    rerank: Literal["none", "bm25", "rrf"] = "none"
+    # re-rank the embedder's top `candidates` (none, bm25, rrf = fuse both ranks,
+    # llm = the model picks k of them; one extra call per pool per problem)
+    rerank: Literal["none", "bm25", "rrf", "llm"] = "none"
     candidates: int = Field(10, ge=1, le=50)
     # shared: one retrieval over all lessons for both roles; by_role: each role retrieves
     # from its own lessons only (Coder reads Coder lessons, Tester reads Tester lessons)

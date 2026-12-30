@@ -74,20 +74,27 @@ class FrozenMemory:
             query=cfg.query,
         )
 
-    def for_problem(self, task_id: str, query: str, role: str | None = None) -> list[Lesson]:
-        """Lessons for one problem: the shared pool, or ``role``'s own lessons (by_role)."""
+    def for_problem(
+        self, task_id: str, query: str, role: str | None = None, *, k: int | None = None
+    ) -> list[Lesson]:
+        """Lessons for one problem: the shared pool, or ``role``'s own lessons (by_role).
+
+        With ``rerank: llm`` this returns the embedder's top ``candidates`` (the model picks
+        from them in the paired run); ``k`` overrides how many are returned.
+        """
         if self.mode == "empty":
             return []
+        llm = self.rerank == "llm" and self.mode == "relevant"
         authors = (role,) if self.pools == "by_role" and role is not None else None
         rng = random.Random(f"{self.seed}-{task_id}" + (f"-{role}" if authors else ""))
         return retrieve(
             query,
             self.lessons,
-            k=self.k,
+            k=k or (max(self.candidates, self.k) if llm else self.k),
             mode=RetrievalMode(self.mode),
             embedder=self.embedder,
             rng=rng,
-            rerank=self.rerank,
+            rerank="none" if llm else self.rerank,
             candidates=self.candidates,
             authors=authors,
         )
